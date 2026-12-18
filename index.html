@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>拾光圣诞 · A Little Christmas Magic</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='88'>🎄</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/photo-drop.css">
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+  <div id="cloudTint"></div>
+  <div id="vignette"></div>
+  <canvas id="meteorLayer" aria-hidden="true"></canvas>
+
+<div id="ui">
+
+<!-- 品牌 -->
+<header id="brand">
+  <svg class="spark" viewBox="0 0 24 24"><path d="M12 1.6c.5 5.6 4.8 9.9 10.4 10.4-5.6.5-9.9 4.8-10.4 10.4C11.5 16.8 7.2 12.5 1.6 12 7.2 11.5 11.5 7.2 12 1.6Z"/></svg>
+  <div class="bt"><b>拾光圣诞</b><span>A LITTLE CHRISTMAS MAGIC</span></div>
+</header>
+
+<!-- 顶部统计 -->
+<div id="stats">
+  <span>FPS <b id="stFps">--</b></span><i>|</i>
+  <span>GPU <b id="stGpu">--</b></span><i>|</i>
+  <span>CPU <b id="stCpu">--</b></span><i>|</i>
+  <span>延迟 <b id="stLat">N/A</b></span>
+</div>
+
+<!-- 手势速查（常驻，点击查看完整指南） -->
+<div id="gestureHints" title="点击查看完整手势指南">
+  <span data-g="palm"><i>🖐</i>散开</span>
+  <span data-g="move"><i>✋</i>旋转</span>
+  <span data-g="fist"><i>✊</i>聚合</span>
+  <span data-g="count"><i>1–4</i>形态</span>
+  <span data-g="ok"><i>👌</i>随机取照片</span>
+  <span data-g="wave"><i>👋</i>换形态</span>
+</div>
+
+<div id="topTools">
+  <div class="local">本地运行 · 照片不上传</div>
+  <button id="btnFull" class="ghost">全屏体验</button>
+</div>
+
+<div id="handTools">
+  <button id="btnHand" class="gold">停止手势</button>
+  <button id="btnGuide" class="ghost">手势指南</button>
+  <button id="btnSettings" class="ghost">设置</button>
+  <div class="hint">1–4 指 · 换形态</div>
+</div>
+
+<!-- 左侧主文案 -->
+<section id="hero">
+  <p class="kicker">CHRISTMAS IN YOUR HANDS</p>
+  <h1>把回忆，<br>藏进一树星光。</h1>
+  <p class="desc">张开手，让星光散落。<br>比个 👌 随机取一颗回忆，流星会带着它飞来。</p>
+  <button id="btnAdd" class="add">+ 放入我的照片</button>
+  <p id="photoMeta">已导入 21 张照片，展示 21 张。放入的照片自动保存在本机浏览器，刷新不丢失。</p>
+  <div id="thumbs"></div>
+</section>
+
+<!-- 底部导航 -->
+<div id="bottomBar">
+  <p class="tagline">每一颗星，都有故事</p>
+  <nav id="modeNav">
+    <button data-mode="tree" class="active">
+      <svg viewBox="0 0 24 24"><path d="M12 3.2 7.2 10h2.1L5.6 15h3L6.4 19h11.2L15.4 15h3l-3.7-5h2.1Z"/><path d="M12 19v2.4"/></svg>
+      <span>圣诞树</span>
+    </button>
+    <button data-mode="cloud">
+      <svg viewBox="0 0 24 24"><path d="M7 17.5a3.6 3.6 0 0 1-.6-7.1 5 5 0 0 1 9.7-.6 4.2 4.2 0 0 1 .4 8.2"/><circle cx="12" cy="14.5" r=".7"/><circle cx="8.6" cy="15.6" r=".6"/><circle cx="15.4" cy="15.2" r=".6"/></svg>
+      <span>星光云</span>
+    </button>
+    <button data-mode="wreath">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.2"/><path d="M12 4.8c1.4 1.6 1.4 3.2 0 4.8M19.2 12c-2.1.4-3.4 1.4-4.2 3M12 19.2c-1.4-1.6-1.4-3.2 0-4.8M4.8 12c2.1-.4 3.4-1.4 4.2-3"/></svg>
+      <span>圣诞花环</span>
+    </button>
+    <button data-mode="heart">
+      <svg viewBox="0 0 24 24"><path d="M12 20s-7.4-4.4-7.4-9.6A4 4 0 0 1 12 7.4a4 4 0 0 1 7.4 3C19.4 15.6 12 20 12 20Z"/></svg>
+      <span>暖心</span>
+    </button>
+  </nav>
+</div>
+<div id="madeBy">MADE OF LIGHT &amp; LITTLE MEMORIES</div>
+
+<!-- 右侧控制面板 -->
+<aside id="panel">
+  <div class="pScroll">
+    <section class="pSec camSec">
+      <div class="pRow"><span>实时镜头大小</span><b id="vCam">135%</b></div>
+      <input type="range" id="sCam" min="90" max="180" value="135">
+    </section>
+
+    <section class="pSec">
+      <h4>光效设置</h4>
+      <div class="pRow" id="photoListToggle" title="展开照片列表"><span>照片挂载数</span><b id="vOrbs">21 张</b></div>
+      <input type="range" id="sOrbs" min="0" max="21" value="21">
+      <div id="photoList" class="photoList hidden"></div>
+      <div class="pRow"><span>挂饰数量</span><b id="vOrn">450 件</b></div>
+      <input type="range" id="sOrn" min="0" max="1500" step="10" value="450">
+      <div class="pRow"><span>树身颜色</span>
+        <select id="selColor">
+          <option value="随光">随光</option>
+          <option value="暗绿">暗绿</option>
+          <option value="暖金">暖金</option>
+          <option value="冰蓝">冰蓝</option>
+        </select>
+      </div>
+      <div class="pRow"><span>树身亮度</span><b id="vTree">125%</b></div>
+      <input type="range" id="sTree" min="60" max="180" value="125">
+      <div class="pRow"><span>星云亮度</span><b id="vNeb">141%</b></div>
+      <input type="range" id="sNeb" min="0" max="200" value="141">
+      <div class="pRow"><span>柔光光晕</span><b id="vHalo">113%</b></div>
+      <input type="range" id="sHalo" min="0" max="200" value="113">
+      <div class="pRow"><span>星芒闪烁</span><b id="vTwk">98%</b></div>
+      <input type="range" id="sTwk" min="0" max="200" value="98">
+    </section>
+
+    <section class="pSec">
+      <h4>场景细节</h4>
+      <div class="checks">
+        <label><input type="checkbox" id="cShadow" checked><i></i>树下阴影</label>
+        <label><input type="checkbox" id="cFire" checked><i></i>萤火星尘</label>
+        <label><input type="checkbox" id="cIce" checked><i></i>枝头冰晶</label>
+        <label><input type="checkbox" id="cOrn" checked><i></i>节日挂饰</label>
+        <label><input type="checkbox" id="cGlow" checked><i></i>照片微光</label>
+        <label><input type="checkbox" id="cBell" checked><i></i>轻铃音</label>
+      </div>
+      <button id="btnReset" class="reset">恢复默认</button>
+    </section>
+
+    <section class="pSec">
+      <h4>设备与性能</h4>
+      <select id="selCam" class="camSel"><option>默认摄像头</option></select>
+      <button id="btnShot" class="reset" title="把当前画面导出为 PNG 图片">保存当前画面</button>
+    </section>
+
+  </div>
+</aside>
+
+<!-- 摄像头窗口 -->
+<div id="camCard">
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="camOverlay"></canvas>
+  <div id="camOff">点击开启摄像头 · 手势操控</div>
+  <div id="camTip"></div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" multiple hidden>
+
+</div><!-- /ui -->
+
+<!-- 相框 / 手势指南（放在 #ui 之外：fixed 遮罩才能铺满整个视口，内部用 zoom 跟随 UI 缩放） -->
+<!-- 回忆相框 -->
+<div id="frameModal" class="hidden">
+  <div class="fmWrap">
+    <button class="fmNav prev" id="fmPrev" title="上一张（←）">‹</button>
+    <div class="fmFrame" id="fmFrame">
+      <div class="fmPhoto"><img id="fmImg" alt=""><img id="fmImg2" alt=""></div>
+      <button class="fmClose" id="fmClose" title="关闭">✳</button>
+      <img class="fmBowImg left" src="assets/bow.svg" alt="">
+      <img class="fmBowImg right" src="assets/bow.svg" alt="">
+      <img class="fmCornerImg left" src="assets/corner.svg" alt="">
+      <img class="fmCornerImg right" src="assets/corner.svg" alt="">
+      <div class="fmBanner"><i>✦</i><span>MERRY CHRISTMAS</span><i>✦</i></div>
+    </div>
+    <button class="fmNav next" id="fmNext" title="下一张（→）">›</button>
+    <p class="fmTip"><span id="fmCount"></span>轻点空白处收起<span class="fmKeyHint"> · ← → 切换</span><span class="fmSwipeHint"> · 左右滑动切换</span></p>
+    <div class="fmGest" id="fmGest" aria-label="相框手势">
+      <span data-g="prev"><i>🖐</i>上一张</span>
+      <span data-g="next"><i>✌️</i>下一张</span>
+      <span data-g="close"><i>✊</i>放下照片</span>
+    </div>
+    <p class="fmGestSub">手势开启时可用 · 比 👌 开框后松开手，照片会自动放下 · 捏合需松手后再比一次</p>
+  </div>
+</div>
+
+<!-- 手势指南 -->
+<div id="guideModal" class="hidden">
+  <div class="gdCard">
+    <h3>手势指南</h3>
+    <p class="gdSub">所有识别都在本地完成，画面不会上传</p>
+    <div class="gdList">
+      <div><span class="ic">☝️</span><b>1 指 · 圣诞树</b><em>只伸食指，停稳约 0.35 秒 → 圣诞树形态</em></div>
+      <div><span class="ic">✌️</span><b>2 指 · 星光云</b><em>食指 + 中指，停稳约 0.35 秒 → 星光云形态</em></div>
+      <div><span class="ic">3️⃣</span><b>3 指 · 圣诞花环</b><em>食指 + 中指 + 无名指，停稳约 0.35 秒 → 圣诞花环形态</em></div>
+      <div><span class="ic">4️⃣</span><b>4 指 · 暖心</b><em>四指伸直、拇指内扣（张开的五指是「散开」），停稳约 0.35 秒 → 暖心形态</em></div>
+      <div><span class="ic">🖐</span><b>张开手掌</b><em>五指张开停稳约半秒，满树星光散落；移动手掌时是旋转，不会散开（星光云形态下不散开）</em></div>
+      <div><span class="ic">✋</span><b>移动手掌</b><em>圣诞树 / 花环 / 暖心：张开手掌左右 / 上下移动即可旋转整棵树；星光散开或星光云：任意手型移动都能转动整片星海（此时不会触发挥手换形态）</em></div>
+      <div><span class="ic">✊</span><b>握拳</b><em>星光磁吸归来，聚回当前形态（星光云里聚回星云，想回圣诞树比 ☝️）</em></div>
+      <div><span class="ic">👌</span><b>OK / 捏合</b><em>随机从树上取一颗回忆：被选中的照片星球会先亮起，一道流星沿着轨迹飞到眼前；开框后松开 OK 手势，照片会自动放下</em></div>
+      <div><span class="ic">👋</span><b>快速挥手</b><em>任意手型左右摆一个来回即可（可停住），依次切换：树 · 云 · 花环 · 暖心（星光散开 / 星光云旋转时不触发，比 ☝️ 回树后再挥）</em></div>
+      <div><span class="ic">🖼️</span><b>相框打开时</b><em>✌️ / 👋 下一张 · 🖐 上一张 · ✊ 放下 · 比 👌 后松开手自动放下</em></div>
+    </div>
+    <p class="gdSub gdKeys" style="margin-top:8px;line-height:1.8">键盘：E 散开 · Q 聚合 · T 成树 · S 散开 · 1–4 换形态 · H 隐藏 / 显示界面</p>
+    <button id="btnGuideClose" class="gold">知道了</button>
+  </div>
+</div>
+
+<!-- 载入（放在 #ui 之外：fixed 才能相对整个视口铺满，避免非 16:9 屏幕上下/左右露边割裂） -->
+<div id="loader">
+  <div class="ldStar">✦</div>
+  <p>正在点亮这一树星光…</p>
+</div>
+<div id="flash"></div>
+<div id="toast"></div>
+
+<script src="js/three.min.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/hands.js"></script>
+<script src="js/app.js"></script>
+<script src="js/photo-drop.js"></script>
+</body>
+</html>

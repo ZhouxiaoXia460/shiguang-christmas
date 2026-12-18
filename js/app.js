@@ -1,0 +1,1099 @@
+/* 拾光圣诞 · 界面与手势编排 */
+(function () {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+
+  const DEFAULT_PHOTOS = ['photos/first.jpg',
+    'photos/m1.jpg', 'photos/m2.jpg', 'photos/m3.jpg', 'photos/m4.jpg', 'photos/m5.jpg',
+    'photos/m6.jpg', 'photos/m7.jpg', 'photos/m8.jpg', 'photos/m9.jpg', 'photos/m10.jpg',
+    'photos/m11.jpg', 'photos/m12.jpg', 'photos/m13.jpg', 'photos/m14.jpg',
+    'photos/d1.jpg', 'photos/d2.jpg', 'photos/d3.jpg', 'photos/d4.jpg', 'photos/d5.jpg', 'photos/d6.jpg'];
+
+  let photos = DEFAULT_PHOTOS.slice();
+  const MAX_ORBS = 40; // 与引擎 setPhotos 上限一致：最多 40 张照片挂上树
+  let objectURLs = [];
+  let settings = null;
+  let settingsVisible = true;
+  let handStarted = false;
+  let handTip = '';
+  let lastWaveBlockedToast = 0;
+  let lastMoveHint = 0;
+  let clearArmedAt = 0;
+
+  const DEFAULTS = {
+    camScale: 135, orbs: 21, orn: 450, color: '随光',
+    tree: 125, neb: 141, halo: 113, twinkle: 98,
+    shadow: true, fire: true, ice: true, ornament: true, photoGlow: true, bells: true
+  };
+
+  /* ---------- 设置自动记忆（本机 localStorage） ---------- */
+  const SETTINGS_KEY = 'xmas.settings.v1';
+  const COLOR_OPTS = ['随光', '暗绿', '暖金', '冰蓝'];
+  function loadSettings() {
+    const out = Object.assign({}, DEFAULTS);
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return out;
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return out;
+      const num = (k, lo, hi) => { const v = +o[k]; if (Number.isFinite(v)) out[k] = Math.max(lo, Math.min(hi, v)); };
+      num('camScale', 90, 180); num('orbs', 0, MAX_ORBS); num('orn', 0, 1500);
+      num('tree', 60, 180); num('neb', 0, 200); num('halo', 0, 200); num('twinkle', 0, 200);
+      if (COLOR_OPTS.includes(o.color)) out.color = o.color;
+      ['shadow', 'fire', 'ice', 'ornament', 'photoGlow', 'bells'].forEach(k => { if (typeof o[k] === 'boolean') out[k] = o[k]; });
+    } catch (e) {}
+    return out;
+  }
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+
+  /* ---------- 本机回忆库：放入的照片存进浏览器 IndexedDB，刷新 / 重开不丢失 ---------- */
+  const PHOTO_DB = 'xmas-memories', PHOTO_STORE = 'photos';
+  let photoDBPromise = null, photoStoreReady = false;
+  let customPhotoIdByUrl = new Map();
+  function photoDB() {
+    if (photoDBPromise) return photoDBPromise;
+    photoDBPromise = new Promise(resolve => {
+      let done = false; const fin = v => { if (!done) { done = true; resolve(v); } };
+      try {
+        if (!window.indexedDB) return fin(null);
+        const req = indexedDB.open(PHOTO_DB, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE, { keyPath: 'id', autoIncrement: true });
+        };
+        req.onsuccess = () => fin(req.result);
+        req.onerror = () => fin(null);
+        req.onblocked = () => fin(null);
+      } catch (e) { fin(null); }
+    });
+    return photoDBPromise;
+  }
+  function loadStoredPhotos() {
+    return photoDB().then(db => new Promise(resolve => {
+      if (!db) return resolve([]);
+      try {
+        const req = db.transaction(PHOTO_STORE, 'readonly').objectStore(PHOTO_STORE).getAll();
+        req.onsuccess = () => {
+          const rows = (req.result || []).filter(r => r && r.blob).sort((a, b) => b.id - a.id);
+          resolve(rows.map(r => ({ id: r.id, url: URL.createObjectURL(r.blob) })));
+        };
+        req.onerror = () => resolve([]);
+      } catch (e) { resolve([]); }
+    }));
+  }
+  function storePhotos(files) {
+    return photoDB().then(db => new Promise(resolve => {
+      if (!db) return resolve([]);
+      try {
+        const tx = db.transaction(PHOTO_STORE, 'readwrite');
+        const st = tx.objectStore(PHOTO_STORE);
+        const ids = new Array(files.length);
+        // 倒序写入：自增 id 最大的就是本批第一张，重载按 id 倒序即保持原顺序；
+        // 回调按各自 index 回填，保证 ids[k] 一定对应 urls[k]（不依赖请求回调顺序）
+        for (let i = files.length - 1; i >= 0; i--) {
+          const idx = i;
+          const req = st.add({ blob: files[i], name: files[i].name || '', addedAt: Date.now() });
+          req.onsuccess = () => { ids[idx] = req.result; };
+        }
+        tx.oncomplete = () => resolve(ids);
+        tx.onerror = () => resolve([]);
+        tx.onabort = () => resolve([]);
+      } catch (e) { resolve([]); }
+    }));
+  }
+  function clearStoredPhotos() {
+    return photoDB().then(db => new Promise(resolve => {
+      if (!db) return resolve(false);
+      try {
+        const tx = db.transaction(PHOTO_STORE, 'readwrite');
+        tx.objectStore(PHOTO_STORE).clear();
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch (e) { resolve(false); }
+    }));
+  }
+  const isBlobUrl = u => typeof u === 'string' && u.startsWith('blob:');
+  const customCount = () => photos.filter(isBlobUrl).length;
+
+  function toast(msg) {
+    const t = $('#toast'); if (!t) return;
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(t._tm); t._tm = setTimeout(() => t.classList.remove('on'), 2200);
+  }
+
+  function fillRange(el) {
+    const min = +el.min || 0, max = +el.max || 100, v = +el.value;
+    el.style.setProperty('--p', ((v - min) / (max - min) * 100).toFixed(1) + '%');
+  }
+
+  function renderThumbs() {
+    const box = $('#thumbs'); box.innerHTML = '';
+    photos.forEach((url, i) => {
+      const b = document.createElement('button');
+      b.className = 'thumb'; b.title = '看一看这张回忆';
+      const img = document.createElement('img'); img.src = url; img.alt = '';
+      b.appendChild(img);
+      b.addEventListener('click', () => openFrame(i));
+      box.appendChild(b);
+    });
+    const list = $('#photoList');
+    if (list) {
+      list.innerHTML = '<div class="plHead"><span>已导入照片列表</span><button type="button" class="plClear" id="btnClearCustom">清空我放入的</button></div>';
+      const clr = list.querySelector('#btnClearCustom');
+      clearArmedAt = 0;
+      if (clr) {
+        if (customCount()) {
+          clr.addEventListener('click', e => {
+            e.stopPropagation();
+            const now = performance.now();
+            if (now - clearArmedAt < 3500) { clearArmedAt = 0; clearTimeout(clr._t); clearCustomPhotos(); return; }
+            clearArmedAt = now;
+            clr.textContent = '再点一次确认清空';
+            clr.classList.add('armed');
+            clearTimeout(clr._t);
+            clr._t = setTimeout(() => { if (clr.isConnected) { clr.textContent = '清空我放入的'; clr.classList.remove('armed'); clearArmedAt = 0; } }, 3500);
+          });
+        } else clr.style.display = 'none';
+      }
+      photos.forEach((url, i) => {
+        const row = document.createElement('div'); row.className = 'plRow';
+        row.innerHTML = `<img src="${url}" alt=""><span>第${i + 1}张</span><b>查看</b>`;
+        if (isBlobUrl(url)) {
+          const cid = customPhotoIdByUrl.get(url);
+          const del = document.createElement('button');
+          del.type = 'button'; del.className = 'plDel'; del.textContent = '✕'; del.title = '移除这张照片'; del.setAttribute('aria-label', '移除这张照片');
+          del.addEventListener('click', e => { e.stopPropagation(); del.disabled = true; removeCustomPhoto(url, cid); });
+          row.appendChild(del);
+        }
+        row.addEventListener('click', () => openFrame(i));
+        list.appendChild(row);
+      });
+    }
+  }
+
+  async function deleteStoredPhoto(id) {
+    if (id == null) return true;
+    const db = await photoDB(); if (!db) return false;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(PHOTO_STORE, 'readwrite');
+        tx.objectStore(PHOTO_STORE).delete(id);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch (e) { resolve(false); }
+    });
+  }
+
+  async function removeCustomPhoto(url, id) {
+    const i = photos.indexOf(url); if (i < 0) return;
+    if (frameOpen()) closeFrame();
+    photos.splice(i, 1);
+    customPhotoIdByUrl.delete(url);
+    objectURLs = objectURLs.filter(u => u !== url);
+    try { URL.revokeObjectURL(url); } catch (e) {}
+    const okDb = !photoStoreReady || id == null ? true : await deleteStoredPhoto(id);
+    settings.orbs = Math.min(settings.orbs, photos.length, MAX_ORBS);
+    renderThumbs(); updateMeta();
+    await Engine.setPhotos(photos);
+    Engine.applySettings(settings);
+    syncControls(); saveSettings();
+    toast(okDb ? '已移除这张照片' : '已从当前画面移除（本机存档未更新，刷新后可能恢复）');
+  }
+
+  function updateMeta() {
+    const tail = photoStoreReady ? '放入的照片自动保存在本机浏览器，刷新不丢失。' : '照片只在本机处理，不会上传。';
+    $('#photoMeta').textContent = `已导入 ${photos.length} 张照片，展示 ${Math.min(photos.length, settings ? settings.orbs : 21, MAX_ORBS)} 张。${tail}`;
+  }
+
+  async function clearCustomPhotos() {
+    if (!customCount()) return;
+    if (frameOpen()) closeFrame();
+    const okDb = await clearStoredPhotos();
+    objectURLs.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+    objectURLs = [];
+    customPhotoIdByUrl.clear();
+    photos = photos.filter(u => !isBlobUrl(u));
+    settings.orbs = Math.min(settings.orbs, photos.length, MAX_ORBS);
+    renderThumbs(); updateMeta();
+    await Engine.setPhotos(photos);
+    Engine.applySettings(settings);
+    syncControls(); saveSettings();
+    toast(okDb || !photoStoreReady ? '已清空我放入的照片' : '已从当前画面移除（本机存档未清掉，刷新后可能恢复）');
+  }
+
+  function scaleUI() {
+    const s = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    // 下限放宽到 .30：窄屏/小窗不再把 16:9 UI 抬到 0.68 导致左右被裁切（≤820px 由 CSS 改为真实视口布局）
+    document.documentElement.style.setProperty('--uiScale', Math.max(.30, Math.min(2.2, s)).toFixed(4));
+  }
+  scaleUI();
+  window.addEventListener('resize', scaleUI);
+
+  let frameIdx = -1, frameToken = 0, activeImg = null, frameOpenedAt = -1e9, frameClosedAt = -1e9;
+  let frameCloseArmed = true, lastHandG = '', handLostAt = 0;
+  // OK 开框的「松开即放下」状态：开框后必须等手离开 OK 姿态（带 160ms 防抖）才放下，避免开框瞬间就掉
+  let frameOkAutoClose = false, okHeld = false, okReleaseTimer = 0;
+  function cancelOkRelease() { if (okReleaseTimer) { clearTimeout(okReleaseTimer); okReleaseTimer = 0; } }
+  function scheduleOkRelease(delay) {
+    if (okReleaseTimer || !frameOkAutoClose || !okHeld) return;
+    okReleaseTimer = setTimeout(() => {
+      okReleaseTimer = 0;
+      if (frameOpen() && frameOkAutoClose && okHeld && lastHandG !== 'ok') lowerFrame('👌 松开手 · 照片已放下');
+    }, delay == null ? 160 : delay);
+  }
+
+  function layoutFrame(img) {
+    img = img || activeImg || $('#fmImg');
+    const frame = $('#fmFrame');
+    if (!img.naturalWidth) {
+      // 图片加载失败 / 尚未解码时的保底尺寸，避免画框缩成一个小方块
+      if (window.innerWidth <= 820) { frame.style.width = '280px'; frame.style.height = '360px'; }
+      else { frame.style.width = '500px'; frame.style.height = '500px'; }
+      return;
+    }
+    let ar = img.naturalWidth / img.naturalHeight;
+    ar = Math.min(1.55, Math.max(.62, ar));
+    let maxW = 720, maxH = 500;
+    if (window.innerWidth <= 820) {
+      // 窄屏：相框不缩放，按真实像素留出边距与两侧按钮空间
+      maxW = Math.max(180, Math.min(350, window.innerWidth - 64));
+      maxH = Math.max(180, Math.min(430, window.innerHeight * 0.52));
+    }
+    let w = maxW, h = w / ar;
+    if (h > maxH) { h = maxH; w = h * ar; }
+    frame.style.width = w + 'px'; frame.style.height = h + 'px';
+  }
+
+  function updateFrameCount() {
+    const el = $('#fmCount');
+    if (el) el.textContent = (frameIdx + 1) + ' / ' + photos.length + ' · ';
+  }
+
+  function openFrame(i, source) {
+    const url = photos[i]; if (!url) return;
+    const modal = $('#frameModal');
+    const frame = $('#fmFrame');
+    const wasOpen = !modal.classList.contains('hidden');
+    const dir = frameIdx < 0 ? 0 : (i > frameIdx ? 1 : -1);
+    frameIdx = i;
+    updateFrameCount();
+    if (!wasOpen) {
+      frameOpenedAt = performance.now();
+      // 用 OK / 捏合手势开框时，先"解除武装"：必须松开手（离开 OK/捏合 姿态）才允许其它放下手势
+      frameCloseArmed = !(lastHandG === 'ok' || lastHandG === 'pinch');
+      // 只有 OK 开框进入「松开即自动放下」；鼠标点击/键盘开框不走这个逻辑
+      frameOkAutoClose = source === 'ok';
+      okHeld = frameOkAutoClose;
+      cancelOkRelease();
+      clearFmHot();
+    }
+    XmasAudio.chime(true);
+
+    // 双图层交叉滑动：新图先预加载，加载完成才开始动画，中间无空白
+    const token = ++frameToken;
+    const a = $('#fmImg'), b = $('#fmImg2');
+    const cur = activeImg || a;
+    const nxt = cur === a ? b : a;
+    let applied = false;
+    const apply = () => {
+      if (applied || token !== frameToken) return;
+      applied = true;
+      // 首次打开：等图片解码完成再显示相框并弹出，避免大图解码期间先闪出一个空的小画框
+      if (!wasOpen) {
+        modal.classList.remove('hidden');
+        frame.classList.remove('fmPop');
+        void frame.offsetWidth;
+        frame.classList.add('fmPop');
+      }
+      nxt.src = url;
+      layoutFrame(pre.naturalWidth ? pre : nxt);
+      nxt.classList.remove('fmOutLeft', 'fmOutRight', 'fmInLeft', 'fmInRight');
+      cur.classList.add('show');
+      cur.classList.remove('fmInLeft', 'fmInRight');
+      const slide = wasOpen && dir !== 0;
+      cur.classList.add(dir < 0 ? 'fmOutRight' : 'fmOutLeft');
+      nxt.classList.add(slide ? (dir > 0 ? 'fmInRight' : 'fmInLeft') : 'fmInRight');
+      // 首次打开时同时挂上 show：淡入动画结束后不会在 320–330ms 之间出现一帧空黑
+      if (!wasOpen) nxt.classList.add('show');
+      activeImg = nxt;
+      setTimeout(() => {
+        if (token !== frameToken) return;
+        nxt.classList.remove('fmInRight', 'fmInLeft');
+        nxt.classList.add('show');
+        cur.classList.remove('fmOutLeft', 'fmOutRight', 'show');
+      }, 330);
+    };
+    const pre = new Image();
+    pre.onload = apply;
+    pre.onerror = apply;
+    pre.src = url;
+    if (pre.complete) apply();
+  }
+  function stepFrame(d) {
+    if (!frameOpen() || !photos.length) return;
+    const n = photos.length;
+    openFrame(((frameIdx + d) % n + n) % n);
+  }
+  function frameOpen() { return !$('#frameModal').classList.contains('hidden'); }
+  // 刚打开照片的 1.2 秒内，OK / 捏合的「尾段」不算"再比一次放下"：
+  // 比 OK 时总是先把拇指食指捏到一起，捏合瞬间开框后 320ms 的 OK 保持触发不能反过来把照片关掉
+  function frameJustOpened() { return performance.now() - frameOpenedAt < 1200; }
+  function clearFmHot() {
+    $$('#fmGest span').forEach(s => { s.classList.remove('hot'); clearTimeout(s._tm); });
+  }
+  function pulseFm(name) {
+    const el = document.querySelector('#fmGest [data-g="' + name + '"]');
+    if (!el) return;
+    el.classList.remove('hot'); void el.offsetWidth; el.classList.add('hot');
+    clearTimeout(el._tm); el._tm = setTimeout(() => el.classList.remove('hot'), 760);
+  }
+  // 相框打开时的手势：换照片（±1） / 放下照片
+  function switchFrameByHand(d) {
+    if (!frameOpen()) return;
+    if (photos.length <= 1) { toast('只有一张照片 · 点「+ 放入我的照片」添加更多'); return; }
+    stepFrame(d);
+    pulseFm(d > 0 ? 'next' : 'prev');
+  }
+  function lowerFrame(msg) {
+    if (!frameOpen()) return;
+    closeFrame();
+    if (window.XmasAudio) XmasAudio.chime(false);
+    toast(msg);
+  }
+  function closeFrame() {
+    const modal = $('#frameModal');
+    if (!modal) return;
+    frameToken++;   // 取消还在预加载中的切图 / 首次开框，避免关闭后又被延迟弹出
+    cancelOkRelease();
+    frameOkAutoClose = false; okHeld = false;
+    frameClosedAt = performance.now();
+    modal.classList.add('hidden');
+    frameIdx = -1;
+    clearFmHot();
+  }
+  const relayoutFrame = () => { if (frameOpen()) layoutFrame(); };
+  window.addEventListener('resize', relayoutFrame);
+  window.addEventListener('orientationchange', () => setTimeout(relayoutFrame, 250));
+  // 根元素尺寸变化（横竖屏切换 / 响应式断点）时也重排相框，不依赖单一 resize 事件
+  if (window.ResizeObserver) { try { new ResizeObserver(relayoutFrame).observe(document.documentElement); } catch (e) {} }
+
+  /* ---------- 手势随机取照片：从被选中的照片星球飞出一道流星到画面中央 ---------- */
+  let meteor = null, meteorRaf = 0, meteorTimer = 0, meteorSeq = 0;
+  function meteorCanvas() { return $('#meteorLayer'); }
+  function sizeMeteorCanvas() {
+    const cv = meteorCanvas(); if (!cv) return null;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = window.innerWidth, h = window.innerHeight;
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    const c = cv.getContext('2d'); if (!c) return null;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return c;
+  }
+  function cancelMeteor() {
+    meteorSeq++;
+    if (meteorRaf) cancelAnimationFrame(meteorRaf);
+    if (meteorTimer) clearTimeout(meteorTimer);
+    meteorRaf = 0; meteorTimer = 0; meteor = null;
+    const cv = meteorCanvas();
+    if (cv) {
+      cv.classList.remove('on');
+      const c = cv.getContext('2d');
+      if (c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); }
+    }
+  }
+  function playMeteorPick(i, src, onArrive) {
+    if (meteor && meteor.phase === 'fly') return false;
+    const cv = meteorCanvas();
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!cv || reduce || !src || !isFinite(src.x) || !isFinite(src.y)) {
+      if (Engine.flareOrb) Engine.flareOrb(i);
+      try { onArrive(); } catch (e) { console.warn(e); }
+      return true;
+    }
+    cancelMeteor();
+    const token = ++meteorSeq;
+    const W = window.innerWidth, Hh = window.innerHeight;
+    // 起点夹在视口边缘内：照片星球刚好在画面外也能看见流星从哪个方向飞来
+    const sx = Math.min(W - 16, Math.max(16, src.x)), sy = Math.min(Hh - 16, Math.max(16, src.y));
+    const ex = W * .5, ey = Hh * .5;
+    const dx = ex - sx, dy = ey - sy;
+    const len = Math.hypot(dx, dy) || 1;
+    const bend = (Math.random() < .5 ? 1 : -1) * Math.min(120, Math.max(34, len * .15));
+    const cx = (sx + ex) / 2 + (-dy / len) * bend;
+    const cy = (sy + ey) / 2 + (dx / len) * bend;
+    const bez = u => {
+      const m = 1 - u;
+      return { x: m * m * sx + 2 * m * u * cx + u * u * ex, y: m * m * sy + 2 * m * u * cy + u * u * ey };
+    };
+    const DUR = 470, ARRIVE = 420;
+    const sparks = [];
+    let arrived = false, arrivedAt = 0, lastPush = -100;
+    const start = performance.now();
+    sizeMeteorCanvas();
+    cv.classList.add('on');
+    meteor = { phase: 'fly', token, src: { x: sx, y: sy }, dst: { x: ex, y: ey } };
+    const emit = (x, y, count, burst) => {
+      const back = Math.atan2(-dy, -dx);
+      for (let k = 0; k < count; k++) {
+        const a = burst ? Math.random() * Math.PI * 2 : back + (Math.random() - .5) * 1.45;
+        const sp = burst ? 55 + Math.random() * 250 : 16 + Math.random() * 78;
+        sparks.push({
+          x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          age: 0, life: burst ? .42 + Math.random() * .46 : .26 + Math.random() * .42,
+          size: burst ? 1.1 + Math.random() * 2.4 : .8 + Math.random() * 1.7,
+          warm: Math.random() < .72
+        });
+      }
+    };
+    const arrive = () => {
+      if (arrived || token !== meteorSeq) return;
+      arrived = true; arrivedAt = performance.now();
+      if (meteor) meteor.phase = 'burst';
+      if (meteorTimer) { clearTimeout(meteorTimer); meteorTimer = 0; }
+      emit(ex, ey, 34, true);
+      try { onArrive(); } catch (e) { console.warn(e); }
+    };
+    // 用独立定时器保证按时开框：低帧率 / 后台节流也不会让相框迟迟不弹
+    meteorTimer = setTimeout(arrive, ARRIVE);
+    let prevT = 0;
+    const frame = now => {
+      if (token !== meteorSeq) return;
+      const c = sizeMeteorCanvas(); if (!c) return;
+      if (!prevT) prevT = now;
+      const dt = Math.min(.05, Math.max(.001, (now - prevT) / 1000)); prevT = now;
+      const elapsed = now - start;
+      c.clearRect(0, 0, W, Hh);
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      const t = Math.min(1, elapsed / DUR);
+      const eT = t * (2 - t);
+      if (t < 1 && !arrived) {
+        // 起点光环：明确标出这张回忆是从哪颗照片星球被取出的
+        const sr = 10 + elapsed * .12;
+        const sa = Math.max(0, .55 - elapsed / 520);
+        if (sa > 0) {
+          c.save();
+          c.shadowColor = 'rgba(255,205,120,.95)'; c.shadowBlur = 14;
+          c.strokeStyle = 'rgba(255,226,160,' + sa + ')';
+          c.lineWidth = 2.2;
+          c.beginPath(); c.arc(sx, sy, sr, 0, 7); c.stroke();
+          c.strokeStyle = 'rgba(255,246,220,' + (sa * .72) + ')';
+          c.beginPath(); c.arc(sx, sy, sr * .62, 0, 7); c.stroke();
+          c.restore();
+        }
+        const head = bez(eT);
+        // 拖尾点列（从流星头往回取一段贝塞尔曲线）：短路径拖尾几乎拉满整段，长路径保持约 280px 的修长尾迹
+        const N = 24, pathLen = Math.max(1, len * 1.06);
+        const span = Math.min(.84, Math.max(.34, 280 / pathLen));
+        const pts = [];
+        for (let k = 0; k <= N; k++) pts.push(bez(Math.max(0, eT - (k / N) * span)));
+        // 外圈柔光
+        c.save();
+        c.strokeStyle = 'rgba(255,186,88,.17)';
+        c.lineWidth = 13; c.lineCap = 'round'; c.lineJoin = 'round';
+        c.shadowColor = 'rgba(255,196,104,.95)'; c.shadowBlur = 22;
+        c.beginPath(); c.moveTo(pts[0].x, pts[0].y);
+        for (let k = 1; k <= N; k++) c.lineTo(pts[k].x, pts[k].y);
+        c.stroke();
+        c.restore();
+        // 内芯：越靠近流星头越亮越粗
+        for (let k = 0; k < N; k++) {
+          const f = 1 - k / N;
+          const p0 = pts[k], p1 = pts[k + 1];
+          c.strokeStyle = 'rgba(255,' + Math.round(218 + 32 * f) + ',' + Math.round(142 + 96 * f) + ',' + (.1 + f * .72) + ')';
+          c.lineWidth = .7 + f * 4.8; c.lineCap = 'round';
+          c.beginPath(); c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.stroke();
+        }
+        // 一道更白的细芯
+        c.strokeStyle = 'rgba(255,252,238,.9)'; c.lineWidth = 1.3;
+        c.beginPath(); c.moveTo(pts[0].x, pts[0].y); c.lineTo(pts[2].x, pts[2].y); c.stroke();
+        // 流星头辉光
+        const g = c.createRadialGradient(head.x, head.y, 0, head.x, head.y, 32);
+        g.addColorStop(0, 'rgba(255,255,246,1)');
+        g.addColorStop(.2, 'rgba(255,236,186,.92)');
+        g.addColorStop(.52, 'rgba(255,190,92,.32)');
+        g.addColorStop(1, 'rgba(255,172,62,0)');
+        c.fillStyle = g; c.beginPath(); c.arc(head.x, head.y, 32, 0, 7); c.fill();
+        // 星芒头（会轻轻旋转）
+        c.save();
+        c.translate(head.x, head.y); c.rotate(elapsed * .0022);
+        c.fillStyle = 'rgba(255,253,242,.98)';
+        c.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const rr = k % 2 ? 2.1 : 7.8, a = k * Math.PI / 4;
+          if (k === 0) c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+          else c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        c.closePath(); c.fill();
+        c.restore();
+        if (elapsed - lastPush > 15) { lastPush = elapsed; emit(head.x, head.y, 3, false); }
+      } else if (!arrived) {
+        arrive();
+      }
+      // 火花
+      for (let k = sparks.length - 1; k >= 0; k--) {
+        const p = sparks[k]; p.age += dt;
+        if (p.age >= p.life) { sparks.splice(k, 1); continue; }
+        p.vx *= (1 - dt * 1.4); p.vy = p.vy * (1 - dt * 1.4) + 24 * dt;
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        const f = 1 - p.age / p.life;
+        c.fillStyle = p.warm ? 'rgba(255,214,132,' + f + ')' : 'rgba(255,248,226,' + f + ')';
+        c.beginPath(); c.arc(p.x, p.y, p.size * (.55 + .45 * f), 0, 7); c.fill();
+      }
+      // 到达画面中心的冲击光环 + 短暂残留的光尾（低帧率下也能一眼看清它从哪里飞来）
+      if (arrived) {
+        const bt = (now - arrivedAt) / 1000;
+        const fa = Math.max(0, 1 - bt * 4.2);
+        if (fa > 0) {
+          const tail = [];
+          for (let k = 0; k <= 12; k++) tail.push(bez(.5 + .5 * (k / 12)));
+          c.save();
+          c.strokeStyle = 'rgba(255,196,104,' + (fa * .16) + ')';
+          c.lineWidth = 10; c.lineCap = 'round'; c.lineJoin = 'round';
+          c.shadowColor = 'rgba(255,196,104,.9)'; c.shadowBlur = 18;
+          c.beginPath(); c.moveTo(tail[0].x, tail[0].y);
+          for (let k = 1; k < tail.length; k++) c.lineTo(tail[k].x, tail[k].y);
+          c.stroke();
+          c.restore();
+          for (let k = 0; k < tail.length - 1; k++) {
+            const f = (k + 1) / tail.length;
+            c.strokeStyle = 'rgba(255,' + Math.round(214 + 32 * f) + ',' + Math.round(136 + 100 * f) + ',' + (fa * (.08 + f * .62)) + ')';
+            c.lineWidth = .7 + f * 4.4; c.lineCap = 'round';
+            c.beginPath(); c.moveTo(tail[k].x, tail[k].y); c.lineTo(tail[k + 1].x, tail[k + 1].y); c.stroke();
+          }
+        }
+        const ra = Math.max(0, .72 - bt * 1.35);
+        if (ra > 0) {
+          const rr = 12 + bt * 125;
+          c.strokeStyle = 'rgba(255,230,172,' + ra + ')'; c.lineWidth = 2.4 - bt * 1.8;
+          c.beginPath(); c.arc(ex, ey, rr, 0, 7); c.stroke();
+          c.strokeStyle = 'rgba(255,248,224,' + (ra * .55) + ')'; c.lineWidth = 1;
+          c.beginPath(); c.arc(ex, ey, rr * .66, 0, 7); c.stroke();
+        }
+      }
+      c.restore();
+      if (arrived && now - arrivedAt > 1050) {
+        // 收尾：清空并隐藏流星层（不影响已经打开的相框）
+        if (token === meteorSeq) {
+          meteorSeq++;
+          if (meteorRaf) cancelAnimationFrame(meteorRaf);
+          meteorRaf = 0; meteor = null;
+          cv.classList.remove('on');
+          c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height);
+        }
+        return;
+      }
+      meteorRaf = requestAnimationFrame(frame);
+    };
+    meteorRaf = requestAnimationFrame(frame);
+    return true;
+  }
+  // 手势取照片统一入口：随机挑一张 + 流星轨迹，不再只取离指尖最近的那张
+  function gesturePickPhoto(label, source) {
+    if (frameOpen()) return false;
+    if (meteor && meteor.phase === 'fly') return false;
+    const i = Engine.randomOrb ? Engine.randomOrb() : Engine.nearestOrb(innerWidth / 2, innerHeight / 2);
+    if (i < 0) { toast('照片都收起来了 · 先在右侧把「照片挂载数」调大'); return false; }
+    const url = photos[i];
+    if (!url) return false;
+    if (Engine.flareOrb) Engine.flareOrb(i);
+    const src = Engine.getOrbScreen ? Engine.getOrbScreen(i) : null;
+    toast(label + ' · 随机取出一颗回忆');
+    playMeteorPick(i, src, () => {
+      if (frameOpen()) return;
+      let idx = photos[i] === url ? i : photos.indexOf(url);
+      if (idx >= 0) openFrame(idx, source);
+    });
+    return true;
+  }
+
+  function syncControls() {
+    const orbCap = Math.min(photos.length, MAX_ORBS);
+    $('#sCam').value = settings.camScale; $('#vCam').textContent = settings.camScale + '%';
+    $('#sOrbs').max = orbCap; $('#sOrbs').value = Math.min(settings.orbs, orbCap);
+    $('#vOrbs').textContent = Math.min(settings.orbs, orbCap) + ' 张';
+    $('#sOrn').value = settings.orn;
+    { const so = $('#sOrn'); const mx = +so.max || 1500; if (settings.orn > mx) settings.orn = mx; so.value = settings.orn; $('#vOrn').textContent = settings.orn + ' 件'; }
+    $('#selColor').value = settings.color;
+    $('#sTree').value = settings.tree; $('#vTree').textContent = settings.tree + '%';
+    $('#sNeb').value = settings.neb; $('#vNeb').textContent = settings.neb + '%';
+    $('#sHalo').value = settings.halo; $('#vHalo').textContent = settings.halo + '%';
+    $('#sTwk').value = settings.twinkle; $('#vTwk').textContent = settings.twinkle + '%';
+    $('#cShadow').checked = settings.shadow; $('#cFire').checked = settings.fire;
+    $('#cIce').checked = settings.ice; $('#cOrn').checked = settings.ornament;
+    $('#cGlow').checked = settings.photoGlow; $('#cBell').checked = settings.bells;
+    $$('#panel input[type=range]').forEach(fillRange);
+    document.documentElement.style.setProperty('--camW', Math.round(settings.camScale * 2.22) + 'px');
+    updateModeNav();
+    XmasAudio.setEnabled(settings.bells);
+    Engine.applySettings(settings);
+  }
+
+  function updateModeNav() {
+    const m = Engine.mode;
+    $$('#modeNav button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  }
+
+  function setShapeByCount(n) {
+    if (n < 1 || n > 4) return;
+    if (frameOpen()) {
+      // 相框打开时：保留「✌️ 下一张」的相框手势；其它数字留给主画面换形态
+      if (n === 2) switchFrameByHand(1);
+      return;
+    }
+    const m = MODES[n - 1];
+    const already = Engine.mode === m && !Engine.exploded;
+    hint('count');
+    setMode(m);
+    XmasAudio.chime(true);
+    const names = ['圣诞树', '星光云', '圣诞花环', '暖心'];
+    const icons = ['1️⃣', '2️⃣', '3️⃣', '4️⃣'];
+    toast(icons[n - 1] + ' ' + n + ' 指 · ' + names[n - 1] + (already ? ' · 已在该形态' : ''));
+  }
+
+  function setMode(m) {
+    Engine.setMode(m);
+    updateModeNav();
+    document.body.dataset.mode = m;
+    flash();
+  }
+  function flash() {
+    const f = $('#flash'); if (!f) return;
+    f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  }
+
+  function bindPanel() {
+    const apply = () => { updateMeta(); Engine.applySettings(settings); saveSettings(); };
+    const bindSlider = (id, key, label, fmt) => {
+      const el = $(id);
+      el.addEventListener('input', () => {
+        const v = +el.value; settings[key] = v;
+        if (label) $(label).textContent = fmt ? fmt(v) : v + '%';
+        fillRange(el); apply();
+      });
+    };
+    bindSlider('#sCam', 'camScale', '#vCam', v => v + '%');
+    bindSlider('#sOrbs', 'orbs', '#vOrbs', v => v + ' 张');
+    bindSlider('#sOrn', 'orn', '#vOrn', v => v + ' 件');
+    bindSlider('#sTree', 'tree', '#vTree');
+    bindSlider('#sNeb', 'neb', '#vNeb');
+    bindSlider('#sHalo', 'halo', '#vHalo');
+    bindSlider('#sTwk', 'twinkle', '#vTwk');
+
+    $('#sCam').addEventListener('input', () => {
+      document.documentElement.style.setProperty('--camW', Math.round(settings.camScale * 2.22) + 'px');
+    });
+
+    $('#selColor').addEventListener('change', e => { settings.color = e.target.value; apply(); });
+
+    [['cShadow', 'shadow'], ['cFire', 'fire'], ['cIce', 'ice'], ['cOrn', 'ornament'], ['cGlow', 'photoGlow'], ['cBell', 'bells']]
+      .forEach(([id, key]) => {
+        $('#' + id).addEventListener('change', e => {
+          settings[key] = e.target.checked;
+          if (key === 'bells') XmasAudio.setEnabled(settings.bells);
+          apply();
+        });
+      });
+
+    $('#btnReset').addEventListener('click', () => {
+      settings = Object.assign({}, DEFAULTS);
+      try { localStorage.removeItem(SETTINGS_KEY); } catch (e) {}
+      syncControls(); updateMeta();
+      toast('已恢复默认光效');
+    });
+  }
+
+  function bindUI() {
+    $('#btnAdd').addEventListener('click', () => $('#fileInput').click());
+    $('#fileInput').addEventListener('change', async e => {
+      const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('image/'));
+      if (!files.length) return;
+      const urls = files.map(f => URL.createObjectURL(f));
+      objectURLs.push(...urls);
+      photos = urls.concat(photos);
+      settings.orbs = Math.min(photos.length, MAX_ORBS);
+      renderThumbs(); updateMeta();
+      await Engine.setPhotos(photos);
+      Engine.applySettings(settings);
+      syncControls(); saveSettings();
+      const ids = await storePhotos(files);
+      ids.forEach((id, k) => { if (urls[k]) customPhotoIdByUrl.set(urls[k], id); });
+      // 存档写入完成后重绘一次列表，让每行的 ✕ 移除按钮绑定到正确的存档 id
+      if (ids.length) renderThumbs();
+      const kept = ids.length === files.length;
+      toast(kept
+        ? `已放入 ${files.length} 张回忆 · 已保存在本机`
+        : `已放入 ${files.length} 张回忆${photoStoreReady ? ' · 本地空间不足，刷新后不保留' : ' · 刷新后不保留'}`);
+      e.target.value = '';
+    });
+
+    $('#modeNav').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      setMode(b.dataset.mode);
+      const names = { tree: '星河重新聚成圣诞树', cloud: '照片散作星光云', wreath: '照片编成圣诞花环', heart: '星光拼成一颗心' };
+      toast(names[b.dataset.mode] || '');
+    });
+
+    $('#btnFull').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+      else document.exitFullscreen();
+    });
+    const syncFullBtn = () => { $('#btnFull').textContent = document.fullscreenElement ? '退出全屏' : '全屏体验'; };
+    document.addEventListener('fullscreenchange', syncFullBtn);
+    syncFullBtn();
+
+    $('#btnSettings').addEventListener('click', () => {
+      if (window.innerWidth <= 820) {
+        // 窄屏：设置面板以浮层方式展开 / 收起
+        const open = document.body.classList.toggle('panelOpen');
+        if (open) $('#panel').classList.remove('collapsed');
+        $('#btnSettings').style.borderColor = open ? 'rgba(233,200,132,.55)' : '';
+        return;
+      }
+      settingsVisible = !settingsVisible;
+      $('#panel').classList.toggle('collapsed', !settingsVisible);
+      $('#btnSettings').style.borderColor = settingsVisible ? 'rgba(233,200,132,.55)' : '';
+    });
+
+    $('#btnGuide').addEventListener('click', () => $('#guideModal').classList.remove('hidden'));
+    $('#gestureHints').addEventListener('click', () => $('#guideModal').classList.remove('hidden'));
+    $('#btnGuideClose').addEventListener('click', () => $('#guideModal').classList.add('hidden'));
+    $('#guideModal').addEventListener('click', e => { if (e.target.id === 'guideModal') e.currentTarget.classList.add('hidden'); });
+
+    $('#btnHand').addEventListener('click', () => toggleHands());
+    $('#camCard').addEventListener('click', () => { if (!handStarted) toggleHands(); });
+
+    $('#btnShot').addEventListener('click', async () => {
+      const btn = $('#btnShot');
+      const old = btn.textContent; btn.textContent = '正在保存…';
+      const blob = await Engine.capture();
+      btn.textContent = old;
+      if (!blob) { toast('保存失败：当前浏览器不支持导出图片'); return; }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      a.href = url; a.download = '拾光圣诞_' + ts + '.png';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('已保存当前画面');
+    });
+
+    // 只有点到遮罩空白处才收起相框；点相框四周的提示文字 / 手势芯片不误关
+    $('#frameModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeFrame(); });
+  $('#fmClose').addEventListener('click', e => { e.stopPropagation(); closeFrame(); });
+  $('#fmPrev').addEventListener('click', e => { e.stopPropagation(); stepFrame(-1); });
+  $('#fmNext').addEventListener('click', e => { e.stopPropagation(); stepFrame(1); });
+  $('#fmFrame').addEventListener('click', e => e.stopPropagation());
+  // 手机 / 平板：在照片上左右滑动切换（鼠标点击不受影响）
+  let fSwX = 0, fSwY = 0, fSwT = 0;
+  $('#fmFrame').addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; fSwX = e.clientX; fSwY = e.clientY; fSwT = performance.now(); });
+  $('#fmFrame').addEventListener('pointerup', e => {
+    if (e.pointerType !== 'touch') return;
+    const dx = e.clientX - fSwX, dy = e.clientY - fSwY;
+    if (performance.now() - fSwT < 750 && Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.25) stepFrame(dx < 0 ? 1 : -1);
+  });
+  $('#photoListToggle').addEventListener('click', e => {
+    e.stopPropagation();
+    const l = $('#photoList');
+    l.classList.toggle('hidden');
+    $('#photoListToggle').classList.toggle('open');
+  });
+    document.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
+      // 手势指南打开时只响应 Esc，避免在弹窗里按键误改后面的场景
+      const guide = $('#guideModal');
+      if (!guide.classList.contains('hidden')) {
+        if (e.key === 'Escape') guide.classList.add('hidden');
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (!document.getElementById('frameModal').classList.contains('hidden')) { closeFrame(); return; }
+        if (document.body.classList.contains('panelOpen')) {
+          document.body.classList.remove('panelOpen');
+          document.getElementById('btnSettings').style.borderColor = '';
+        }
+        return;
+      }
+      if (!$('#frameModal').classList.contains('hidden')) {
+        if (e.key === 'ArrowLeft') { stepFrame(-1); return; }
+        if (e.key === 'ArrowRight') { stepFrame(1); return; }
+      }
+      const k = e.key.toLowerCase();
+      if (k === 'h') { document.body.classList.toggle('uiHidden'); return; }
+      if (e.key === '1' || k === 't') setMode('tree');
+      if (e.key === '2') setMode('cloud');
+      if (e.key === '3') setMode('wreath');
+      if (e.key === '4') setMode('heart');
+      if (k === 'e' || k === 's') { if (!Engine.exploded) { Engine.explode(); flash(); } }
+      if (k === 'q') Engine.gather();
+    });
+
+    document.addEventListener('pointerdown', () => XmasAudio.start(), { once: true });
+
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 820) {
+        document.body.classList.remove('panelOpen');
+        $('#panel').classList.toggle('collapsed', !settingsVisible);
+        $('#btnSettings').style.borderColor = settingsVisible ? 'rgba(233,200,132,.55)' : '';
+      }
+      if (window.HandTracker) HandTracker.init($('#cam'), $('#camOverlay'), handCallbacks());
+    });
+  }
+
+  const MODES = ['tree', 'cloud', 'wreath', 'heart'];
+
+  function hint(g) {
+    const el = document.querySelector('#gestureHints [data-g="' + g + '"]');
+    if (!el) return;
+    el.classList.add('hot');
+    setTimeout(() => el.classList.remove('hot'), 900);
+  }
+
+  function handCallbacks() {
+    return {
+      onStatus(st) {
+        if (st !== 'running') {
+          const tip = $('#camTip');
+          if (tip) { tip.classList.remove('on'); tip.textContent = ''; }
+          handTip = '';
+        }
+        const off = $('#camOff');
+        if (st === 'running') { off.style.display = 'none'; handStarted = true; $('#btnHand').textContent = '停止手势'; }
+        if (st === 'idle') { off.style.display = 'flex'; off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">手势操控 · 画面仅在本机处理</span>'; handStarted = false; $('#btnHand').textContent = '开启手势'; }
+        if (st === 'error') {
+          const code = (window.HandTracker && HandTracker.S && HandTracker.S.errCode) || 'unknown';
+          const msg = {
+            insecure: '请用 start.bat 打开本页<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">直接双击 index.html（file://）时浏览器禁止使用摄像头<br>双击 start.bat，用 http://127.0.0.1:8777 打开</span>',
+            denied: '摄像头权限被浏览器拒绝<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">点地址栏左侧的图标 → 摄像头 → 设为「允许」<br>然后点这里重试（或在设置里重置权限）</span>',
+            notfound: '没有检测到摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">连接摄像头后点击这里重试<br>没有摄像头也可以用鼠标拖拽 / 点击画面</span>',
+            busy: '摄像头被其他程序占用了<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">关闭微信视频 / 会议 / 相机等程序<br>再点这里重试</span>',
+            constraint: '摄像头不支持的参数<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">在下方「设备与性能」里换一个摄像头</span>',
+            unknown: '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>'
+          }[code] || '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>';
+          off.style.display = 'flex';
+          off.innerHTML = msg;
+          handStarted = false; $('#btnHand').textContent = '开启手势';
+        }
+      },
+      onError() {},
+      onCursor(nx, ny, active) {
+        if (active) handLostAt = 0;
+        else {
+          // 手长时间离开画面（>0.5s，含 320ms 的丢手判定）才算"松开手"：短暂追踪抖动不会把还没松手的 OK 变成"再比一次"
+          if (!handLostAt) handLostAt = performance.now();
+          if (performance.now() - handLostAt > 500) {
+            lastHandG = ''; frameCloseArmed = true;
+            // 手完全离开画面也算「松开 OK」：稍等片刻把照片轻轻放下（若手马上回来并仍是 OK 则取消）
+            if (frameOpen() && frameOkAutoClose && okHeld) scheduleOkRelease(110);
+          }
+        }
+        Engine.setHand(nx, ny, active && !frameOpen());
+      },
+      onPose(nx, ny, palm, moving) {
+        // 张开手掌（且未处于挥手锁定）时允许引擎进入「手掌旋转」；树 / 花环 / 暖心只认张开手掌，散开 / 星光云任意手型都能转
+        Engine.setHandPalm(!!palm && !frameOpen());
+        if (palm && moving && performance.now() - lastMoveHint > 1500) { lastMoveHint = performance.now(); hint('move'); }
+      },
+      onGestureName(g) {
+        lastHandG = g || '';
+        // 手离开 OK / 捏合 姿态（放下手、换成别的动作）后才重新允许用 OK/捏合 放下照片
+        if (g !== 'ok' && g !== 'pinch') frameCloseArmed = true;
+        // OK 开框后：一旦离开 OK 姿态（160ms 防抖，避免单帧抖动误关），自动把照片放下
+        if (frameOpen() && frameOkAutoClose && okHeld) {
+          if (g === 'ok') cancelOkRelease();
+          else scheduleOkRelease(160);
+        }
+      },
+      onDiag(d) {
+        const el = $('#camTip'); if (!el) return;
+        let tip = '';
+        if (!d.hand) {
+          if (d.luma != null && d.luma < 34) tip = '画面偏暗 · 请面向光源或开灯';
+          else tip = '未检测到手 · 把手放进画面中央，约一臂距离';
+        } else if (d.size < .095) tip = '手离镜头有点远 · 再靠近一点';
+        else if (d.size > .46) tip = '太近了 · 手稍微移远一点';
+        else if (d.edge) tip = '把手移到画面中央更容易识别';
+        if (tip === handTip) return;
+        handTip = tip;
+        el.textContent = tip;
+        el.classList.toggle('on', !!tip);
+      },
+      onLatency(ms) { $('#stLat').textContent = Math.round(ms) + 'ms'; },
+      onPalm() {
+        if (frameOpen()) { switchFrameByHand(-1); return; }
+        // 刚放下照片（尤其是 OK 松开手自然张开手掌）后的 0.9 秒内不立刻把树炸开，避免"一松手照片掉了、树也跟着散了"
+        if (performance.now() - frameClosedAt < 900) return;
+        // 星光云形态下张开手掌不再"散开"：此时手掌用于旋转星云，避免和旋转操作打架
+        if (Engine.mode === 'cloud' && !Engine.exploded) return;
+        hint('palm');
+        if (!Engine.exploded) { Engine.explode(); XmasAudio.bells(); toast('🖐 张开手掌 · 星光散落'); }
+      },
+      onFist() {
+        if (frameOpen()) { lowerFrame('✊ 握拳 · 照片已放下'); return; }
+        hint('fist'); Engine.gather(); XmasAudio.chime(false); toast('✊ 握拳 · 星光归来');
+      },
+      onPeace() { setShapeByCount(2); },
+      onShape(n) { setShapeByCount(n); },
+      onOk(x, y) {
+        if (frameOpen()) {
+          // 相框已打开时比 OK：进入「松开即放下」待命；OK 保持期间不会立刻关闭
+          if (!frameOkAutoClose) {
+            frameOkAutoClose = true; okHeld = true; cancelOkRelease();
+            toast('👌 松开手 · 照片放下');
+          }
+          return;
+        }
+        hint('ok');
+        gesturePickPhoto('👌 OK手势', 'ok');
+      },
+      onPinch(x, y) {
+        if (frameOpen()) {
+          if (frameOkAutoClose) return;   // OK 开框后统一等松手自动放下，避免捏合尾段抢先关闭
+          if (frameCloseArmed && !frameJustOpened()) lowerFrame('🤏 捏合 · 照片已放下');
+          return;
+        }
+        hint('ok');
+        gesturePickPhoto('🤏 捏合', 'pinch');
+      },
+      onWave() {
+        if (frameOpen()) { switchFrameByHand(1); return; }
+        hint('wave');
+        const idx = (MODES.indexOf(Engine.mode) + 1) % MODES.length;
+        setMode(MODES[idx]);
+        XmasAudio.bells();
+        toast('👋 挥手 · ' + (['星空散作云', '照片编成花环', '星光聚成一颗心', '回到圣诞树'][idx === 0 ? 3 : idx - 1] || ''));
+      },
+      onWaveBlocked() {
+        // 星光散开 / 星光云时手掌滑动用于旋转星海，这次挥动不换形态；偶尔轻提示一次怎么换形态（10 秒内不重复）
+        const now = performance.now();
+        if (now - lastWaveBlockedToast < 10000) return;
+        lastWaveBlockedToast = now;
+        if (Engine.mode === 'cloud') toast('✋ 星光云中旋转 · 比 ☝️ 回圣诞树后再挥手换形态');
+        else toast('✋ 旋转星海中 · 比 ✊ 聚回后可挥手换形态');
+      }
+    };
+  }
+
+  async function toggleHands() {
+    if (HandTracker.active) {
+      HandTracker.stop();
+      toast('已停止手势 · 可用鼠标拖拽体验');
+      return;
+    }
+    if (HandTracker.starting) { toast('正在开启摄像头…'); return; }
+    $('#camOff').style.display = 'flex';
+    $('#camOff').textContent = '正在唤醒摄像头…';
+    const sel = $('#selCam');
+    const deviceId = sel.value && sel.value !== 'default' ? sel.value : null;
+    const ok = await HandTracker.start(deviceId);
+    if (ok) {
+      toast('手势已开启 · 张开手试试');
+      const devs = await HandTracker.devices();
+      fillDevices(devs);
+    } else if (HandTracker.S && HandTracker.S.status === 'error') {
+      toast('未获得摄像头权限，已切换鼠标模式');
+    }
+  }
+
+  function fillDevices(devs) {
+    const sel = $('#selCam');
+    const cur = sel.value;
+    sel.innerHTML = '<option value="default">默认摄像头</option>';
+    devs.forEach(d => {
+      const o = document.createElement('option');
+      o.value = d.deviceId;
+      o.textContent = d.label || ('摄像头 ' + (sel.length));
+      sel.appendChild(o);
+    });
+    if (cur) sel.value = cur;
+  }
+
+  async function boot() {
+    Engine.onStats = s => {
+      $('#stFps').textContent = s.fps;
+      $('#stCpu').textContent = s.cpu + '%';
+      $('#stGpu').textContent = s.gpu + '%';
+    };
+    try {
+      Engine.init({ canvas: $('#scene') });
+    } catch (err) {
+      console.error(err);
+      const ld = $('#loader');
+      if (ld) ld.innerHTML = '<div class="ldStar">✦</div><p style="line-height:2;letter-spacing:2px;max-width:82vw;text-align:center;color:rgba(233,200,132,.75)">当前浏览器无法启用 WebGL 渲染<br>请用最新版 Chrome / Edge 打开，并在浏览器设置中开启「硬件加速」后刷新</p>';
+      return;
+    }
+    $('#scene').addEventListener('webglcontextlost', e => { e.preventDefault(); toast('图形上下文暂时丢失，正在恢复…'); });
+    // 旋转语境（星光散开 / 星光云）里的手掌摆动只用来旋转，不再当作"挥手换形态"；相框打开时挥手仍是下一张
+    if (HandTracker.setWaveGate) HandTracker.setWaveGate(() => frameOpen() || !(Engine.exploded || Engine.mode === 'cloud'));
+    if (Engine.ornTotal) { const so = $('#sOrn'); so.max = Math.min(1500, Engine.ornTotal); }
+    Engine.onOrbClick = i => openFrame(i);
+
+    // 本机回忆库：把之前放入的照片恢复回来（排在示例照片之前，保持最新放入的在最前）
+    try {
+      const stored = await loadStoredPhotos();
+      photoStoreReady = !!(await photoDB());
+      if (stored.length) {
+        stored.forEach(s => { customPhotoIdByUrl.set(s.url, s.id); objectURLs.push(s.url); });
+        photos = stored.map(s => s.url).concat(photos);
+      }
+    } catch (e) { photoStoreReady = false; }
+
+    settings = loadSettings();
+    // 存档里的挂载数可能来自「之前放过更多照片」的会话：按当前照片数先收回到滑块上限
+    settings.orbs = Math.min(settings.orbs, Math.max(1, photos.length), MAX_ORBS);
+    document.body.dataset.mode = Engine.mode;
+    syncControls();
+    bindPanel();
+    bindUI();
+    updateMeta();
+
+    await Engine.setPhotos(photos);
+    renderThumbs();
+
+    HandTracker.init($('#cam'), $('#camOverlay'), handCallbacks());
+
+    // 等画布至少绘出几帧后再淡出载入层，避免"画面还没出来黑块先退场"的断层
+    const ld = $('#loader');
+    let painted = 0;
+    (function waitPainted() {
+      if (!ld) return;
+      if (++painted < 3) { requestAnimationFrame(waitPainted); return; }
+      setTimeout(() => ld.classList.add('out'), 520);
+    })();
+    setTimeout(() => { if (!HandTracker.active) toggleHands(); }, 1400);
+
+    $('#selCam').addEventListener('change', async e => {
+      const want = e.target.value === 'default' ? null : e.target.value;
+      if (!HandTracker.active && !HandTracker.starting) return;
+      HandTracker.stop();
+      const ok = await HandTracker.start(want);
+      if (ok) {
+        toast('已切换摄像头');
+        const devs = await HandTracker.devices();
+        fillDevices(devs);
+      }
+    });
+  }
+
+  // 调试/自动化测试入口（不影响正常使用）
+  window.__xmas = {
+    handCallbacks, openFrame, stepFrame, closeFrame, frameOpen,
+    getFrameIdx: () => frameIdx, getPhotos: () => photos,
+    getCloseArmed: () => frameCloseArmed,
+    getOkAutoClose: () => frameOkAutoClose,
+    getMeteor: () => (meteor ? { phase: meteor.phase, src: meteor.src, dst: meteor.dst } : null),
+    cancelMeteor,
+    setShapeByCount
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+

@@ -1,0 +1,77 @@
+/* ===== 照片直接放入入口 ===== */
+
+#dropOverlay{
+  position:fixed; inset:0; z-index:90; display:none;
+  align-items:center; justify-content:center; padding:24px;
+  background:radial-gradient(circle at 50% 42%, rgba(14,34,24,.66), rgba(2,6,4,.9));
+  backdrop-filter:blur(10px);
+}
+#dropOverlay.on{display:flex; animation:doFade .18s ease-out}
+@keyframes doFade{from{opacity:0}to{opacity:1}}
+
+.do-card{
+  width:min(520px, 86vw); padding:46px 30px 40px; text-align:center;
+  border:1.5px dashed rgba(233,200,132,.75); border-radius:22px;
+  color:#f7ecd4;
+  background:radial-gradient(circle at 50% 0%, rgba(233,200,132,.1), transparent 60%), rgba(6,16,11,.55);
+  box-shadow:0 24px 70px rgba(0,0,0,.5);
+}
+.do-star{font-size:30px; line-height:1; color:var(--gold); text-shadow:0 0 20px rgba(233,200,132,.7); margin-bottom:16px}
+.do-title{font-size:26px; letter-spacing:4px; color:#f8efd9}
+.do-sub{margin-top:11px; font-size:14px; letter-spacing:1.5px; color:rgba(247,236,212,.75)}
+.do-hint{margin-top:20px; font-size:11px; letter-spacing:2px; color:rgba(233,200,132,.6)}
+
+/* 缩略图 “+” 圆点（与 .thumb 同规格） */
+.thumb-add{
+  width:32px; height:32px; border-radius:50%; padding:0;
+  border:1px dashed rgba(233,200,132,.55);
+  background:rgba(233,200,132,.05);
+  color:var(--gold); cursor:pointer; transition:.2s;
+  display:flex; align-items:center; justify-content:center;
+  box-shadow:0 0 0 3px rgba(0,0,0,.35);
+}
+.thumb-add span{font-size:16px; line-height:1; transform:translateY(-1px)}
+.thumb-add:hover{border-color:rgba(233,200,132,.95); background:rgba(233,200,132,.14); transform:scale(1.06)}
+
+/* 右下角悬浮入口：圆形 “+”，悬停 / 聚焦时在上方浮出“放入照片”提示（不遮挡摄像头窗口） */
+#photoFab{
+  position:fixed; right:14px; bottom:10px; z-index:55;
+  width:46px; height:46px; padding:0; border-radius:50%;
+  display:inline-flex; align-items:center; justify-content:center;
+  border:1px solid rgba(233,200,132,.55);
+  background:linear-gradient(180deg, rgba(24,46,33,.9), rgba(7,16,12,.92));
+  backdrop-filter:blur(8px); color:#f2e4c6; font-family:inherit;
+  cursor:pointer; transition:transform .2s, box-shadow .2s, border-color .2s, background .2s;
+  box-shadow:0 8px 24px rgba(0,0,0,.42), 0 0 0 1px rgba(0,0,0,.35), 0 0 18px rgba(233,200,132,.18);
+}
+#photoFab .fabIc{
+  font-size:22px; line-height:1; color:var(--gold);
+  transform:translateY(-1px); transition:transform .28s cubic-bezier(.2,.8,.2,1);
+  text-shadow:0 0 12px rgba(233,200,132,.55);
+}
+#photoFab:hover{
+  border-color:rgba(233,200,132,.95); transform:translateY(-2px);
+  box-shadow:0 10px 28px rgba(0,0,0,.5), 0 0 26px rgba(233,200,132,.4);
+}
+#photoFab:hover .fabIc{transform:translateY(-1px) rotate(90deg)}
+#photoFab:active{transform:translateY(0) scale(.95)}
+#photoFab .fabTx{
+  position:absolute; right:0; bottom:56px; white-space:nowrap;
+  padding:6px 12px; border-radius:999px; font-size:11px; letter-spacing:1.5px;
+  background:rgba(7,16,12,.94); border:1px solid rgba(233,200,132,.38); color:#f4e6c8;
+  box-shadow:0 8px 22px rgba(0,0,0,.45);
+  opacity:0; transform:translateY(4px); pointer-events:none; transition:opacity .2s, transform .2s;
+}
+#photoFab .fabTx::after{
+  content:""; position:absolute; left:50%; bottom:-4px; width:8px; height:8px;
+  background:rgba(7,16,12,.94); border-right:1px solid rgba(233,200,132,.38); border-bottom:1px solid rgba(233,200,132,.38);
+  transform:translateX(-50%) rotate(45deg);
+}
+#photoFab:hover .fabTx, #photoFab:focus-visible .fabTx{opacity:1; transform:translateY(0)}
+
+@media (max-width:820px){
+  #photoFab{right:12px; bottom:104px}
+  .do-card{padding:36px 18px 30px}
+  .do-title{font-size:21px}
+  .do-sub{font-size:12.5px}
+}
