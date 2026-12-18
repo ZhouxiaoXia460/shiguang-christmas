@@ -23,6 +23,7 @@
     let video = null, overlay = null, octx = null, landmarker = null, stream = null;
     let raf = 0, lastVideoTime = -1, lastHandAt = 0, cbs = {};
     let lastPlayTry = 0, visBound = false;
+    let lastDetectAt = 0, noFrameSince = 0, detectFail = 0, modelAttempts = 0, minDetectInterval = 0;
     let smooth = null, hold = { name: '', since: 0, fired: false }, cooldown = {};
     let lastPinch = 9;
     let handPts = null;
@@ -125,7 +126,9 @@
     async function loadModel() {
       if (landmarker) return;
       stage('loading');
-      const vision = await import(libUrl('libs/vision_bundle.mjs'));
+      // 首次加载失败后重试时给模块 URL 加时间戳，绕过浏览器对失败动态 import 的缓存
+      const bust = modelAttempts++ > 0 ? ('?retry=' + Date.now()) : '';
+      const vision = await import(libUrl('libs/vision_bundle.mjs') + bust);
       const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
       const base = { modelAssetPath: libUrl('libs/hand_landmarker.task') };
       // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
@@ -169,6 +172,8 @@
         const hd = coarse
           ? { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }
           : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+        // 手机端手势推理节流到约 18fps：CPU 推理单帧耗时较长，留出时间给 3D 渲染，画面更顺、发热更低；桌面保持逐帧
+        minDetectInterval = coarse ? 55 : 0;
         const tries = [];
         if (deviceId) {
           tries.push({ deviceId: { exact: deviceId }, ...hd });
@@ -235,7 +240,7 @@
           return false;
         }
         S.active = true; S.err = ''; S.errCode = '';
-        lastVideoTime = -1; lastHandAt = 0; smooth = null;
+        lastVideoTime = -1; lastHandAt = 0; lastDetectAt = 0; noFrameSince = 0; detectFail = 0; smooth = null;
         stage('running');
         if (cbs.onStart) cbs.onStart();
         loop();
@@ -291,14 +296,36 @@
       if (!S.active) return;
       raf = requestAnimationFrame(loop);
       if (!video) return;
-      if (video.paused && performance.now() - lastPlayTry > 1200) { lastPlayTry = performance.now(); video.play().catch(() => {}); }
-      if (video.readyState < 2) return;
-      if (video.currentTime === lastVideoTime) return;
-      lastVideoTime = video.currentTime;
       const now = performance.now();
+      if (video.paused && now - lastPlayTry > 1200) { lastPlayTry = now; video.play().catch(() => {}); }
+      if (video.readyState < 2) {
+        // 摄像头轨道已建立但迟迟不出帧（部分手机省电模式 / 系统相机占用）：给出可见提示而不是静默黑窗口
+        if (!noFrameSince) noFrameSince = now;
+        if (cbs.onDiag && now - noFrameSince > 4500 && now - lastDiagAt > 1500) {
+          lastDiagAt = now;
+          cbs.onDiag({ hand: false, luma: null, noVideo: true });
+        }
+        return;
+      }
+      noFrameSince = 0;
+      const changed = video.currentTime !== lastVideoTime;
+      // 正常按新帧检测；若某些浏览器在 MediaStream 下 currentTime 不更新，则退化为 ~12fps 定时检测，避免永远识别不到手
+      if (!changed) {
+        if (now - lastDetectAt < 80) return;
+      } else {
+        lastVideoTime = video.currentTime;
+        if (minDetectInterval && lastDetectAt && now - lastDetectAt < minDetectInterval) return;
+      }
+      lastDetectAt = now;
       let res;
       const t0 = performance.now();
-      try { res = landmarker.detectForVideo(video, now); } catch (e) { return; }
+      try {
+        res = landmarker.detectForVideo(video, now);
+        detectFail = 0;
+      } catch (e) {
+        if (++detectFail === 8 && cbs.onDiag) cbs.onDiag({ hand: false, luma: sampleLuma(), detectError: true });
+        return;
+      }
       S.latency = performance.now() - t0;
       if (cbs.onLatency) cbs.onLatency(S.latency);
       const hand = res && res.landmarks && res.landmarks[0];

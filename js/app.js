@@ -3,6 +3,9 @@
   'use strict';
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
+  // 与 CSS 手机断点保持一致：竖屏窄屏，或矮视口横屏手机（如 844×390）
+  const isCompactViewport = () => window.innerWidth <= 820 || (window.innerHeight <= 500 && window.innerWidth <= 950);
+  const isWeChat = () => /MicroMessenger/i.test(navigator.userAgent || '');
 
   const DEFAULT_PHOTOS = ['photos/first.jpg',
     'photos/m1.jpg', 'photos/m2.jpg', 'photos/m3.jpg', 'photos/m4.jpg', 'photos/m5.jpg',
@@ -259,17 +262,20 @@
     const frame = $('#fmFrame');
     if (!img.naturalWidth) {
       // 图片加载失败 / 尚未解码时的保底尺寸，避免画框缩成一个小方块
-      if (window.innerWidth <= 820) { frame.style.width = '280px'; frame.style.height = '360px'; }
+      if (isCompactViewport()) {
+        frame.style.width = '280px';
+        frame.style.height = Math.max(140, Math.min(360, window.innerHeight * 0.52)) + 'px';
+      }
       else { frame.style.width = '500px'; frame.style.height = '500px'; }
       return;
     }
     let ar = img.naturalWidth / img.naturalHeight;
     ar = Math.min(1.55, Math.max(.62, ar));
     let maxW = 720, maxH = 500;
-    if (window.innerWidth <= 820) {
-      // 窄屏：相框不缩放，按真实像素留出边距与两侧按钮空间
+    if (isCompactViewport()) {
+      // 手机（含横屏手机）：相框不缩放，按真实像素留出边距与两侧按钮空间
       maxW = Math.max(180, Math.min(350, window.innerWidth - 64));
-      maxH = Math.max(180, Math.min(430, window.innerHeight * 0.52));
+      maxH = Math.max(140, Math.min(430, window.innerHeight * 0.52));
     }
     let w = maxW, h = w / ar;
     if (h > maxH) { h = maxH; w = h * ar; }
@@ -747,17 +753,36 @@
       toast(names[b.dataset.mode] || '');
     });
 
-    $('#btnFull').addEventListener('click', () => {
-      if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-      else document.exitFullscreen();
+    const rootEl = document.documentElement;
+    const btnFull = $('#btnFull');
+    const canFullscreen = !!(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen);
+    if (!canFullscreen) {
+      // iPhone Safari 等不支持网页全屏的环境：隐藏无效的「全屏体验」按钮，避免点了没反应
+      btnFull.style.display = 'none';
+      const tt = $('#topTools');
+      if (tt) tt.style.display = 'none';
+    }
+    btnFull.addEventListener('click', () => {
+      try {
+        const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+        if (!fsEl) {
+          const req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+          const p = req && req.call(rootEl);
+          if (p && p.catch) p.catch(() => {});
+        } else {
+          const ex = document.exitFullscreen || document.webkitExitFullscreen;
+          if (ex) ex.call(document);
+        }
+      } catch (e) {}
     });
-    const syncFullBtn = () => { $('#btnFull').textContent = document.fullscreenElement ? '退出全屏' : '全屏体验'; };
+    const syncFullBtn = () => { btnFull.textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? '退出全屏' : '全屏体验'; };
     document.addEventListener('fullscreenchange', syncFullBtn);
+    document.addEventListener('webkitfullscreenchange', syncFullBtn);
     syncFullBtn();
 
     $('#btnSettings').addEventListener('click', () => {
-      if (window.innerWidth <= 820) {
-        // 窄屏：设置面板以浮层方式展开 / 收起
+      if (isCompactViewport()) {
+        // 手机（含横屏）：设置面板以底部抽屉展开 / 收起
         const open = document.body.classList.toggle('panelOpen');
         if (open) $('#panel').classList.remove('collapsed');
         $('#btnSettings').style.borderColor = open ? 'rgba(233,200,132,.55)' : '';
@@ -882,7 +907,15 @@
           handTip = '';
         }
         if (st === 'running') { off.style.display = 'none'; handStarted = true; $('#btnHand').textContent = '停止手势'; }
-        if (st === 'idle') { off.style.display = 'flex'; off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">手势操控 · 仅本机处理</span>'; handStarted = false; $('#btnHand').textContent = '开启手势'; }
+        if (st === 'idle') {
+          off.style.display = 'flex';
+          if (isWeChat()) {
+            off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.4px;line-height:1.5">微信内可能无法调用摄像头<br>建议点右上角 ··· 在浏览器打开</span>';
+          } else {
+            off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">手势操控 · 仅本机处理</span>';
+          }
+          handStarted = false; $('#btnHand').textContent = isWeChat() ? '浏览器打开' : '开启手势';
+        }
         if (st === 'error') {
           const code = (window.HandTracker && HandTracker.S && HandTracker.S.errCode) || 'unknown';
           const msg = {
@@ -890,13 +923,13 @@
             denied: '摄像头权限被浏览器拒绝<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">点地址栏左侧的图标 → 摄像头 → 设为「允许」<br>然后点这里重试（或在设置里重置权限）</span>',
             notfound: '没有检测到摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">连接摄像头后点击这里重试<br>没有摄像头也可以用鼠标拖拽 / 点击画面</span>',
             busy: '摄像头被其他程序占用了<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">关闭微信视频 / 会议 / 相机等程序<br>再点这里重试</span>',
-            constraint: '摄像头不支持的参数<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">在下方「设备与性能」里换一个摄像头</span>',
+            constraint: '摄像头不支持的参数<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.6px">点右上角「设置」→ 设备与性能<br>换一个摄像头再试</span>',
             model: '手势模型加载失败<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">请检查网络后点击这里重试<br>首次加载约 16 MB，建议连接 Wi-Fi</span>',
             unknown: '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>'
           }[code] || '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>';
           off.style.display = 'flex';
           off.innerHTML = msg;
-          handStarted = false; $('#btnHand').textContent = '开启手势';
+          handStarted = false; $('#btnHand').textContent = isWeChat() ? '浏览器打开' : '开启手势';
         }
       },
       onError() {},
@@ -931,7 +964,11 @@
       onDiag(d) {
         const el = $('#camTip'); if (!el) return;
         let tip = '';
-        if (!d.hand) {
+        if (d.noVideo) {
+          tip = '摄像头暂未出画面 · 点摄像头卡片重试';
+        } else if (d.detectError) {
+          tip = '手势识别异常 · 请关闭省电模式后重试';
+        } else if (!d.hand) {
           if (d.luma != null && d.luma < 34) tip = '画面偏暗 · 请面向光源或开灯';
           else tip = '未检测到手 · 把手放进画面中央，约一臂距离';
         } else if (d.size < .095) tip = '手离镜头有点远 · 再靠近一点';
@@ -1005,17 +1042,35 @@
       return;
     }
     if (HandTracker.starting) { toast('正在开启摄像头…'); return; }
+    if (isWeChat()) {
+      toast('微信内无法调用摄像头 · 请点右上角 ··· 选择「在浏览器中打开」');
+      return;
+    }
+    if (location.protocol === 'file:') {
+      toast('请通过 https 链接或本地服务器打开，不能直接双击 index.html');
+      return;
+    }
     $('#camOff').style.display = 'flex';
     $('#camOff').textContent = '正在唤醒摄像头…';
     const sel = $('#selCam');
     const deviceId = sel.value && sel.value !== 'default' ? sel.value : null;
     const ok = await HandTracker.start(deviceId);
     if (ok) {
-      toast('手势已开启 · 张开手试试');
+      toast('手势已开启 · 把手放进画面中央试试');
       const devs = await HandTracker.devices();
       fillDevices(devs);
     } else if (HandTracker.S && HandTracker.S.status === 'error') {
-      toast('未获得摄像头权限，已切换鼠标模式');
+      const code = HandTracker.S.errCode || 'unknown';
+      const tips = {
+        insecure: '当前环境无法调用摄像头 · 请用 Safari / Chrome / Edge 打开 https 链接',
+        denied: '摄像头权限被拒绝 · 请点地址栏左侧的锁图标允许摄像头后重试',
+        notfound: '未检测到摄像头 · 可继续用触控或鼠标拖拽画面',
+        busy: '摄像头被其他应用占用 · 关闭相机 / 视频应用后重试',
+        constraint: '摄像头参数不兼容 · 点右上角「设置」换一个摄像头试试',
+        model: '手势模型加载失败 · 请检查网络后重试',
+        unknown: '未能开启摄像头 · 点摄像头卡片重试'
+      };
+      toast(tips[code] || tips.unknown);
     }
   }
 

@@ -462,85 +462,256 @@ body.uiHidden #ui > *{pointer-events:none !important}
 #camTip{position:absolute; z-index:4; left:8px; right:8px; bottom:8px; text-align:center; font-size:8.5px; letter-spacing:.6px; color:rgba(255,244,220,.92); background:rgba(8,14,20,.62); border:1px solid rgba(233,200,132,.22); border-radius:4px; padding:3px 6px; pointer-events:none; opacity:0; transition:opacity .3s; backdrop-filter:blur(4px)}
 #camTip.on{opacity:1}
 
-/* ---- 窄屏 / 手机竖屏适配（≤820px：不再缩放 16:9 画布，改为真实视口的紧凑布局） ---- */
-@media (max-width:820px){
-  #ui{left:0; top:0; width:100vw; height:100vh; transform:none}
-  #brand{left:14px; top:14px; gap:8px}
-  #brand .spark{width:16px; height:16px}
-  #brand b{font-size:15px; letter-spacing:3px}
-  #brand span{font-size:6.5px; letter-spacing:2.4px}
-  #stats{display:none}
-  #topTools{top:46px; right:12px}
-  #topTools .local{display:none}
-  #topTools button.ghost{padding:5px 10px; font-size:9.5px}
-  #gestureHints{
-    top:44px; left:14px; transform:none;
-    width:calc(100vw - 122px); flex-wrap:wrap; gap:5px; justify-content:flex-start;
+/* ---- 手机端（竖屏 ≤820px，或矮视口横屏）：真实视口布局、安全区、≥44px 触控热区 ---- */
+@media (max-width:820px), (max-height:500px) and (max-width:950px){
+  :root{
+    --sat: env(safe-area-inset-top, 0px);
+    --sar: env(safe-area-inset-right, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --sal: env(safe-area-inset-left, 0px);
+    --touch: 44px;
   }
-  #gestureHints span{padding:3px 8px; font-size:9.5px; letter-spacing:.5px; gap:4px}
-  #gestureHints span i{font-size:11px}
-  #handTools{top:78px; right:12px; gap:5px; flex-direction:column; align-items:flex-end}
-  #handTools .hint{display:none}
-  #handTools button{padding:4px 10px; font-size:10px; letter-spacing:1px}
-  #hero, #madeBy{display:none}
-  #panel{display:none}
-  #camCard{right:12px; top:168px; bottom:auto; width:140px; border-radius:9px}
-  #camOff{font-size:8px; letter-spacing:.6px; gap:4px; padding:8px; line-height:1.7}
-  #camOff::before{font-size:18px}
-  #camTip{font-size:7.5px; left:4px; right:4px; bottom:4px; padding:2px 4px; letter-spacing:.2px}
-  #bottomBar{bottom:10px}
-  #bottomBar .tagline{font-size:11px; letter-spacing:4px; margin-bottom:8px}
-  #modeNav button{width:78px; padding:7px 4px 6px; font-size:9.5px}
-  #modeNav button svg{width:17px; height:17px}
-  #toast{bottom:172px; max-width:88vw; white-space:normal; text-align:center; padding:8px 16px; line-height:1.6}
+  html, body{ overscroll-behavior:none; }
+  body{ -webkit-tap-highlight-color:transparent; }
+  button, #modeNav button, #gestureHints{ touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+
+  /* 真实视口：100dvh 跟随移动浏览器地址栏，避免底部被裁掉 */
+  #ui{ left:0; top:0; width:100%; height:100vh; height:100dvh; transform:none; }
+  #loader{
+    width:100%; height:100vh; height:100dvh; box-sizing:border-box;
+    padding:var(--sat) var(--sar) var(--sab) var(--sal);
+  }
+  #frameModal, #guideModal{ height:100vh; height:100dvh; }
+
+  /* 品牌 */
+  #brand{ left:calc(var(--sal) + 14px); top:calc(var(--sat) + 13px); gap:7px; max-width:calc(100vw - 190px); }
+  #brand .spark{ width:17px; height:17px; flex:0 0 auto; }
+  #brand b{ font-size:16px; letter-spacing:3px; white-space:nowrap; }
+  #brand span{ font-size:6.5px; letter-spacing:2.2px; white-space:nowrap; }
+  #stats, #hero, #madeBy{ display:none; }
+
+  /* 右上工具区：第一行 [全屏][开启手势]；第二行 [手势指南][设置]。4 个热区均 ≥44×44 */
+  #handTools{
+    top:calc(var(--sat) + 10px); right:calc(var(--sar) + 12px);
+    display:grid; grid-template-columns:var(--touch) var(--touch); grid-auto-rows:var(--touch);
+    gap:6px; align-items:stretch;
+  }
+  #handTools .hint{ display:none; }
+  #handTools button{
+    width:var(--touch); min-width:var(--touch); height:var(--touch); min-height:var(--touch);
+    padding:0; margin:0; box-sizing:border-box; border-radius:13px;
+    display:inline-flex; align-items:center; justify-content:center; text-align:center;
+    font-size:9.5px; line-height:1.15; letter-spacing:.3px; white-space:nowrap;
+    background:rgba(8,14,12,.6); backdrop-filter:blur(10px);
+  }
+  #handTools #btnHand{
+    grid-column:1 / span 2; width:auto; min-width:0; border-radius:14px;
+    font-size:11px; letter-spacing:1px; font-weight:700;
+    /* 恢复 .gold 的金色渐变，避免被上面的统一深色底覆盖成黑字黑底 */
+    background:linear-gradient(180deg,#f8e6bb,#e3bd74 60%,#c99a4c);
+    color:#241703; border:none;
+    box-shadow:0 0 20px rgba(233,200,132,.32), inset 0 1px 0 rgba(255,255,255,.65);
+  }
+  #topTools{
+    top:calc(var(--sat) + 10px); right:calc(var(--sar) + 116px); display:block;
+  }
+  #topTools .local{ display:none; }
+  #topTools button.ghost{
+    width:var(--touch); min-width:var(--touch); height:var(--touch); min-height:var(--touch);
+    padding:0; box-sizing:border-box; border-radius:13px;
+    font-size:9.5px; line-height:1.15; letter-spacing:.3px; white-space:nowrap;
+    background:rgba(8,14,12,.6); backdrop-filter:blur(10px);
+  }
+
+  /* 手势速查：单行横向滑动条，放在底部导航上方，不遮挡圣诞树；点按打开完整指南 */
+  #gestureHints{
+    top:auto; left:calc(var(--sal) + 12px); right:calc(var(--sar) + 122px);
+    bottom:calc(var(--sab) + 76px); width:auto; transform:none;
+    display:flex; flex-wrap:nowrap; justify-content:flex-start; align-items:center; gap:6px;
+    min-height:36px; padding:1px 14px 1px 0; box-sizing:border-box;
+    overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; overscroll-behavior-x:contain;
+    scrollbar-width:none; touch-action:pan-x;
+    -webkit-mask-image:linear-gradient(90deg,#000 0,#000 90%,transparent 100%);
+    mask-image:linear-gradient(90deg,#000 0,#000 90%,transparent 100%);
+  }
+  #gestureHints::-webkit-scrollbar{ display:none; }
+  #gestureHints span{
+    flex:0 0 auto; min-height:32px; box-sizing:border-box;
+    padding:6px 10px; font-size:10.5px; letter-spacing:.4px; gap:4px;
+    background:rgba(6,14,11,.74); backdrop-filter:blur(10px);
+  }
+  #gestureHints span i{ font-size:12.5px; }
+
+  /* 摄像头卡片：紧凑置于右上工具区下方 */
+  #camCard{
+    top:calc(var(--sat) + 112px); right:calc(var(--sar) + 12px); bottom:auto; left:auto;
+    width:136px; height:96px; aspect-ratio:auto; border-radius:11px;
+    box-shadow:0 10px 34px rgba(0,0,0,.55), 0 0 30px rgba(233,200,132,.12), inset 0 0 0 1px rgba(0,0,0,.4);
+  }
+  #camOff{ font-size:9.5px; letter-spacing:.3px; gap:3px; padding:7px; line-height:1.45; text-align:center; }
+  #camOff span{ font-size:8.5px !important; letter-spacing:.2px !important; line-height:1.45 !important; }
+  #camOff::before{ font-size:16px; }
+  #cam{ object-position:center; }
+  #camTip{ font-size:8px; left:4px; right:4px; bottom:4px; padding:2px 4px; letter-spacing:.2px; line-height:1.45; }
+
+  /* 底部模式导航：铺满宽度、大热区、避开 Home 指示条 */
+  #bottomBar{
+    left:0; right:0; bottom:0; width:auto; transform:none;
+    padding:0 calc(var(--sar) + 12px) calc(var(--sab) + 8px) calc(var(--sal) + 12px);
+    pointer-events:none;
+  }
+  #bottomBar .tagline{ display:none; }
+  #modeNav{
+    pointer-events:auto; width:100%; max-width:430px; margin:0 auto; height:60px; border-radius:16px;
+    background:linear-gradient(180deg,rgba(14,26,21,.86),rgba(5,11,9,.93));
+    box-shadow:0 12px 34px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  #modeNav button{
+    flex:1 1 0; width:auto; min-width:0; min-height:58px;
+    padding:7px 2px 6px; justify-content:center; gap:4px;
+    font-size:11px; letter-spacing:.8px;
+  }
+  #modeNav button svg{ width:21px; height:21px; }
+
+  #toast{
+    bottom:calc(var(--sab) + 132px); max-width:calc(100vw - 40px);
+    white-space:normal; text-align:center; padding:9px 16px;
+    font-size:11.5px; line-height:1.6;
+  }
 
   /* 相框在手机上按真实像素排版（JS layoutFrame 同步给出更小的 maxW / maxH） */
-  #frameModal .fmWrap, #guideModal .gdCard{zoom:1}
-  #frameModal .fmNav{width:34px; height:34px; font-size:20px; background:rgba(10,14,10,.6)}
-  #frameModal .fmNav.prev{left:8px}
-  #frameModal .fmNav.next{right:8px}
-  #frameModal .fmBowImg{width:62px; top:-24px}
-  #frameModal .fmBowImg.left{left:-14px}
-  #frameModal .fmBowImg.right{right:-14px}
-  #frameModal .fmCornerImg{width:40px; bottom:-21px}
-  #frameModal .fmCornerImg.left{left:-12px}
-  #frameModal .fmCornerImg.right{right:-12px}
-  #frameModal .fmBanner{bottom:-8px; padding:2px 9px; font-size:7px; letter-spacing:1.8px; gap:5px}
-  #frameModal .fmClose{top:14px; right:14px; width:24px; height:24px}
-  #frameModal .fmTip{margin-top:20px; font-size:9.5px; letter-spacing:1.2px; padding:0 12px; line-height:1.7}
-  #frameModal .fmKeyHint, #guideModal .gdKeys{display:none}
-  #frameModal .fmSwipeHint{display:inline}
-  #frameModal .fmGest{gap:6px; margin-top:10px; padding:0 10px}
-  #frameModal .fmGest span{padding:5px 10px; font-size:10px; letter-spacing:.8px; gap:4px}
-  #frameModal .fmGest span i{font-size:12px}
-  #frameModal .fmGestSub{font-size:8.5px; letter-spacing:.8px; padding:0 14px; line-height:1.7}
-
-  /* 手势指南卡片适配窄屏并可滚动 */
-  #guideModal .gdCard{width:min(92vw,430px); max-height:88vh; overflow-y:auto; padding:20px 16px 18px}
-  #guideModal .gdCard h3{font-size:19px; letter-spacing:4px}
-  #guideModal .gdSub{font-size:9.5px; margin:6px 0 12px; line-height:1.7}
-  #guideModal .gdList{gap:2px; margin-bottom:14px}
-  #guideModal .gdList>div{grid-template-columns:28px 70px 1fr; font-size:10.5px; padding:8px 2px; line-height:1.55}
-  #guideModal .gdList .ic{font-size:15px}
-
-  /* 窄屏「设置」按钮：设置面板以浮层展开（再次点击收起） */
-  body.panelOpen #panel{
-    display:block; z-index:40; right:12px; top:170px; bottom:auto;
-    width:min(206px, calc(100vw - 24px)); max-height:min(54vh, 420px);
-    border-radius:12px; box-shadow:0 20px 60px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.4);
+  #frameModal{ padding:var(--sat) var(--sar) var(--sab) var(--sal); box-sizing:border-box; }
+  #frameModal .fmWrap, #guideModal .gdCard{ zoom:1; }
+  #frameModal .fmWrap{ max-width:calc(100vw - 12px); }
+  /* 手机端相框宽度小于下方提示文字宽度：让相框在 wrap 内居中，而不是被块级默认靠左 */
+  #frameModal .fmFrame{ margin-left:auto; margin-right:auto; }
+  #frameModal .fmNav{
+    width:44px; height:44px; font-size:24px; background:rgba(10,14,10,.64);
+    backdrop-filter:blur(8px); border-radius:50%;
   }
-  #panel .pScroll{max-height:min(54vh, 420px); padding:10px 12px 12px}
-  #panel .pSec{padding-bottom:5px; margin-bottom:5px}
-  #panel .pSec h4{font-size:10.5px; letter-spacing:1.4px; margin-bottom:3px}
-  #panel .pRow{font-size:10px; margin-top:5px}
-  #panel .pRow b{font-size:10px}
-  #panel .pRow select{font-size:10px; padding:4px 6px}
-  #panel input[type=range]{height:18px}
-  #panel input[type=range]::-webkit-slider-thumb{width:12px; height:12px; margin-top:-5px}
-  #panel .checks{gap:5px 6px; margin:7px 0 2px}
-  #panel .checks label{font-size:9px; gap:4px}
-  #panel .checks i{width:11px; height:11px}
-  #panel .reset{font-size:9.5px; padding:6px 12px; margin-top:7px}
-  #panel .camSel{font-size:10px; padding:5px 6px}
+  #frameModal .fmNav.prev{ left:calc(var(--sal) + 6px); }
+  #frameModal .fmNav.next{ right:calc(var(--sar) + 6px); }
+  #frameModal .fmBowImg{ width:62px; top:-24px; }
+  #frameModal .fmBowImg.left{ left:-14px; }
+  #frameModal .fmBowImg.right{ right:-14px; }
+  #frameModal .fmCornerImg{ width:40px; bottom:-21px; }
+  #frameModal .fmCornerImg.left{ left:-12px; }
+  #frameModal .fmCornerImg.right{ right:-12px; }
+  #frameModal .fmBanner{ bottom:-8px; padding:2px 9px; font-size:7.5px; letter-spacing:1.8px; gap:5px; }
+  #frameModal .fmClose{
+    top:10px; right:10px; width:40px; height:40px; min-width:40px; min-height:40px;
+    display:flex; align-items:center; justify-content:center; font-size:17px;
+    background:rgba(8,12,10,.68); backdrop-filter:blur(8px);
+  }
+  #frameModal .fmTip{ margin-top:22px; font-size:11px; letter-spacing:1px; padding:0 12px; line-height:1.65; }
+  #frameModal .fmKeyHint, #guideModal .gdKeys{ display:none; }
+  #frameModal .fmSwipeHint{ display:inline; }
+  #frameModal .fmGest{ gap:6px; margin-top:10px; padding:0 10px; flex-wrap:wrap; justify-content:center; }
+  #frameModal .fmGest span{ padding:7px 11px; font-size:11px; letter-spacing:.6px; gap:4px; min-height:36px; box-sizing:border-box; }
+  #frameModal .fmGest span i{ font-size:13px; }
+  #frameModal .fmGestSub{ font-size:10px; letter-spacing:.5px; padding:0 14px; line-height:1.65; }
+
+  /* 手势指南：标题与关闭按钮固定，中间列表可滚动，按钮始终可点 */
+  #guideModal{ padding:var(--sat) var(--sar) var(--sab) var(--sal); box-sizing:border-box; }
+  #guideModal .gdCard{
+    width:min(calc(100vw - 24px),430px); max-height:calc(100vh - 28px); max-height:calc(100dvh - 28px - var(--sat) - var(--sab));
+    display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box;
+    padding:20px 16px 16px; border-radius:16px;
+  }
+  #guideModal .gdCard h3{ flex:0 0 auto; font-size:20px; letter-spacing:4px; }
+  #guideModal .gdSub{ flex:0 0 auto; font-size:11px; margin:6px 0 12px; line-height:1.65; }
+  #guideModal .gdList{
+    flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch; gap:2px; margin-bottom:12px; padding-right:4px;
+  }
+  #guideModal .gdList>div{
+    grid-template-columns:26px 68px 1fr; font-size:11px; padding:9px 0; line-height:1.6;
+    border-bottom:1px solid rgba(233,200,132,.08);
+  }
+  #guideModal .gdList .ic{ font-size:16px; }
+  #guideModal .gdList b{ font-size:11px; }
+  #guideModal .gdList em{ font-size:10.5px; line-height:1.6; }
+  #guideModal #btnGuideClose{
+    flex:0 0 auto; width:100%; min-height:46px; padding:0 20px; margin-top:2px;
+    font-size:13px; letter-spacing:2px; border-radius:12px;
+  }
+
+  /* 设置：手机端改为底部抽屉，控件加大到好点按的尺寸 */
+  #panel{ display:none; }
+  body.panelOpen #panel{
+    display:block; z-index:50; left:50%; right:auto;
+    width:calc(100% - 20px); max-width:560px;
+    top:auto; bottom:calc(var(--sab) + 8px); max-height:none;
+    border-radius:18px; border:1px solid rgba(233,200,132,.28);
+    background:linear-gradient(180deg,rgba(12,22,18,.975),rgba(5,10,8,.985));
+    box-shadow:0 -16px 60px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.06);
+    transform:translateX(-50%); opacity:1; overflow:hidden; box-sizing:border-box;
+  }
+  #panel.collapsed{ transform:translateX(-50%); }
+  /* 底部抽屉展开时隐藏「放入照片」胶囊和速查条，避免压住设置项 */
+  body.panelOpen #photoFab, body.panelOpen #gestureHints{ display:none; }
+  #panel .pScroll{
+    max-height:min(68vh, 560px); max-height:min(68dvh, 560px);
+    padding:16px 16px 16px; box-sizing:border-box;
+    -webkit-overflow-scrolling:touch; overscroll-behavior:contain;
+  }
+  #panel .pSec{ padding-bottom:10px; margin-bottom:10px; }
+  #panel .pSec h4{ font-size:11.5px; letter-spacing:1.6px; margin-bottom:4px; }
+  #panel .pRow{ font-size:12px; margin-top:8px; gap:10px; }
+  #panel .pRow b{ font-size:11.5px; }
+  #panel .pRow select{ font-size:12px; padding:8px 10px; min-height:44px; border-radius:8px; box-sizing:border-box; }
+  #panel select{ min-height:44px; }
+  #panel input[type=range]{ height:30px; }
+  #panel input[type=range]::-webkit-slider-thumb{ width:20px; height:20px; margin-top:-8px; }
+  #panel input[type=range]::-moz-range-thumb{ width:20px; height:20px; }
+  #panel .checks{ gap:8px 12px; margin:8px 0 2px; }
+  #panel .checks label{ display:flex; align-items:center; gap:7px; min-height:36px; font-size:12px; }
+  #panel .checks i{ width:16px; height:16px; flex:0 0 auto; }
+  #panel .reset{ font-size:12px; padding:10px 16px; margin-top:10px; min-height:44px; border-radius:10px; box-sizing:border-box; }
+  #panel .camSel{ font-size:12px; padding:9px 10px; width:100%; min-height:44px; box-sizing:border-box; border-radius:9px; }
+}
+
+/* ---- 矮视口横屏手机（如 844×390）：收紧纵向占用，摄像头卡片移到左下 ---- */
+@media (max-height:500px) and (max-width:950px) and (orientation:landscape){
+  #brand{ top:calc(var(--sat) + 9px); }
+  #brand b{ font-size:14px; letter-spacing:2.5px; }
+  #topTools, #handTools{ top:calc(var(--sat) + 6px); }
+  #gestureHints{ display:none; }
+  #camCard{
+    top:auto; bottom:calc(var(--sab) + 60px); left:calc(var(--sal) + 12px); right:auto;
+    width:120px; height:82px; aspect-ratio:auto;
+  }
+  #camOff{ font-size:9px; line-height:1.35; gap:1px; padding:5px 6px; }
+  #camOff::before{ display:none; }
+  #camOff span{ font-size:8px !important; line-height:1.35 !important; }
+  #camTip{ font-size:7px; padding:1px 3px; }
+  #bottomBar{ padding-bottom:calc(var(--sab) + 6px); }
+  #modeNav{ height:48px; max-width:460px; border-radius:13px; }
+  #modeNav button{ min-height:46px; padding:4px 2px; font-size:10px; gap:2px; }
+  #modeNav button svg{ width:17px; height:17px; }
+  #toast{ bottom:calc(var(--sab) + 110px); font-size:11px; padding:7px 14px; }
+
+  #frameModal .fmWrap{ max-height:calc(100vh - 8px); }
+  #frameModal .fmNav{ width:40px; height:40px; font-size:22px; }
+  #frameModal .fmClose{ width:36px; height:36px; min-width:36px; min-height:36px; top:8px; right:8px; font-size:15px; }
+  #frameModal .fmBowImg{ width:48px; top:-18px; }
+  #frameModal .fmCornerImg{ width:32px; bottom:-16px; }
+  #frameModal .fmTip{ margin-top:14px; font-size:10px; }
+  #frameModal .fmGest{ margin-top:6px; gap:5px; }
+  #frameModal .fmGest span{ padding:5px 9px; font-size:10px; min-height:30px; }
+  #frameModal .fmGestSub{ font-size:9px; line-height:1.45; margin:6px 0 0; }
+
+  #guideModal .gdCard{ max-height:calc(100vh - 12px); max-height:calc(100dvh - 12px); padding:14px 16px 12px; }
+  #guideModal .gdCard h3{ font-size:17px; letter-spacing:3px; }
+  #guideModal .gdSub{ font-size:10px; margin:4px 0 8px; }
+  #guideModal .gdList>div{ padding:7px 0; font-size:10.5px; }
+  #guideModal #btnGuideClose{ min-height:40px; font-size:12px; }
+  #panel .pScroll{ max-height:min(72vh, 300px); max-height:min(72dvh, 300px); padding:12px 16px; }
+  #panel .pSec{ padding-bottom:7px; margin-bottom:7px; }
+  #panel .pRow{ margin-top:5px; }
+  #panel input[type=range]{ height:26px; }
+  #panel .checks{ margin:6px 0 2px; gap:6px 12px; }
+  #panel .checks label{ min-height:26px; }
+  #panel .reset{ padding:8px 14px; min-height:44px; margin-top:7px; }
 }
 

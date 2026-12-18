@@ -1662,8 +1662,10 @@
           if (stats.fps < 28) { lowFpsStreak++; highFpsStreak = 0; }
           else if (stats.fps > 52) { highFpsStreak++; lowFpsStreak = 0; }
           else { lowFpsStreak = 0; highFpsStreak = 0; }
-          if (lowFpsStreak >= 4 && renderScale > .62) {
-            renderScale = Math.max(.62, renderScale * .85); lowFpsStreak = 0; highFpsStreak = 0; resize();
+          // 触屏设备最低渲染比例抬到 0.8（2x 屏即 1.6x 物理像素），动态降载时也不至于糊；桌面维持 0.62
+          const minScale = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? .8 : .62;
+          if (lowFpsStreak >= 4 && renderScale > minScale) {
+            renderScale = Math.max(minScale, renderScale * .85); lowFpsStreak = 0; highFpsStreak = 0; resize();
           } else if (highFpsStreak >= 14 && renderScale < 1) {
             renderScale = Math.min(1, renderScale / .88); highFpsStreak = 0; resize();
           }
@@ -1808,7 +1810,15 @@
     function setHand(nx, ny, active) {
       const h = state.hand;
       if (!active) h.palm = false;
+      const wasActive = h.active;
       h.nx = nx; h.ny = ny; h.active = active;
+      // 星光云 / 星光散开里一出现手就旋转：在「手刚出现」这一刻立刻记下基准，
+      // 不依赖下一帧渲染；即使设备帧率低、第一帧来得慢，手移动也不会丢掉起始位置
+      if (active && !wasActive && (state.exploded || state.mode === 'cloud')) {
+        h.rotOn = true;
+        h.baseNX = nx; h.baseNY = ny;
+        h.baseY = world.rotation.y; h.baseX = world.rotation.x;
+      }
     }
     // 当前手型是否为「张开手掌」（且未处于挥手锁定）；只有掌心移动时页面才会把它设为 true
     function setHandPalm(palm) {
