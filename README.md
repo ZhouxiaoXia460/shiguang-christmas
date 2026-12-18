@@ -22,6 +22,7 @@ python -m http.server 8777 --bind 127.0.0.1
 > 推荐 Safari / Chrome / Edge 最新版；电脑端会自动尝试开启摄像头，**手机端请点击右上角「点击开启摄像头」卡片再允许权限**（iOS / 微信内置浏览器要求摄像头由用户点击触发），微信里打开建议右上角切到「在浏览器中打开」。
 > **手机画质**：触屏设备默认使用 `medium` 清晰档（2× 像素比、约 78% 粒子、82% 挂饰、关闭高开销 MSAA），不再因为竖屏窄而降到 1× 糊画面；连续低帧率时才自动降低内部渲染分辨率。
 > **部署到静态托管**：所有资源（脚本、字体、`libs/` 下的 MediaPipe 模型与 wasm）都按相对 / 文档基准路径加载，可直接把整个文件夹上传到 Cloudflare Pages、腾讯云 EdgeOne Pages、Netlify、GitHub Pages 等，根路径或子路径（如 `https://xxx.pages.dev/christmas/`）都能正常运行；网站需启用 HTTPS，浏览器才允许调用摄像头。
+> **GitHub Pages 加速**：从 `*.github.io` 访问时，`index.html` 会自动把 CSS / JS / 照片 / 模型切到同仓库的 jsDelivr CDN（`cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@main/`），避免国内直连 GitHub Pages 过慢导致停在开场页；本地与其他托管保持相对路径。所有脚本使用 `defer` 并行加载并预加载 `three.min.js`。
 
 ## 二、手势
 
