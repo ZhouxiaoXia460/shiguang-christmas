@@ -56,7 +56,11 @@
   function photoDB() {
     if (photoDBPromise) return photoDBPromise;
     photoDBPromise = new Promise(resolve => {
-      let done = false; const fin = v => { if (!done) { done = true; resolve(v); } };
+      let done = false, timer = 0;
+      const fin = v => { if (!done) { done = true; if (timer) clearTimeout(timer); resolve(v); } };
+      // 部分手机浏览器（无痕模式 / 内置 WebView）里 indexedDB.open 可能既不成功也不报错：超时按不可用继续启动；
+      // 给正常设备留足 3.5s，避免低端机 / 首屏渲染繁忙时误判为不可用而读不到已保存照片
+      timer = setTimeout(() => fin(null), 3500);
       try {
         if (!window.indexedDB) return fin(null);
         const req = indexedDB.open(PHOTO_DB, 1);
@@ -74,14 +78,17 @@
   function loadStoredPhotos() {
     return photoDB().then(db => new Promise(resolve => {
       if (!db) return resolve([]);
+      let done = false, timer = 0;
+      const fin = list => { if (!done) { done = true; clearTimeout(timer); resolve(list); } };
+      timer = setTimeout(() => fin([]), 8000);
       try {
         const req = db.transaction(PHOTO_STORE, 'readonly').objectStore(PHOTO_STORE).getAll();
         req.onsuccess = () => {
           const rows = (req.result || []).filter(r => r && r.blob).sort((a, b) => b.id - a.id);
-          resolve(rows.map(r => ({ id: r.id, url: URL.createObjectURL(r.blob) })));
+          fin(rows.map(r => ({ id: r.id, url: URL.createObjectURL(r.blob) })));
         };
-        req.onerror = () => resolve([]);
-      } catch (e) { resolve([]); }
+        req.onerror = () => fin([]);
+      } catch (e) { fin([]); }
     }));
   }
   function storePhotos(files) {
@@ -859,22 +866,32 @@
   function handCallbacks() {
     return {
       onStatus(st) {
+        const off = $('#camOff');
+        if (st === 'camera') {
+          off.style.display = 'flex';
+          off.innerHTML = '正在唤醒摄像头…<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px">请在弹窗中允许使用摄像头</span>';
+        }
+        if (st === 'loading') {
+          off.style.display = 'flex';
+          off.innerHTML = '正在加载手势模型…<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">首次约 16 MB，加载完成后即可识别手势</span>';
+          $('#btnHand').textContent = '加载中…';
+        }
         if (st !== 'running') {
           const tip = $('#camTip');
           if (tip) { tip.classList.remove('on'); tip.textContent = ''; }
           handTip = '';
         }
-        const off = $('#camOff');
         if (st === 'running') { off.style.display = 'none'; handStarted = true; $('#btnHand').textContent = '停止手势'; }
-        if (st === 'idle') { off.style.display = 'flex'; off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">手势操控 · 画面仅在本机处理</span>'; handStarted = false; $('#btnHand').textContent = '开启手势'; }
+        if (st === 'idle') { off.style.display = 'flex'; off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">手势操控 · 仅本机处理</span>'; handStarted = false; $('#btnHand').textContent = '开启手势'; }
         if (st === 'error') {
           const code = (window.HandTracker && HandTracker.S && HandTracker.S.errCode) || 'unknown';
           const msg = {
-            insecure: '请用 start.bat 打开本页<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">直接双击 index.html（file://）时浏览器禁止使用摄像头<br>双击 start.bat，用 http://127.0.0.1:8777 打开</span>',
+            insecure: '当前浏览器无法使用摄像头<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">请用 Safari / Chrome / Edge 通过 https 链接打开<br>不要在微信内置浏览器里使用</span>',
             denied: '摄像头权限被浏览器拒绝<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">点地址栏左侧的图标 → 摄像头 → 设为「允许」<br>然后点这里重试（或在设置里重置权限）</span>',
             notfound: '没有检测到摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">连接摄像头后点击这里重试<br>没有摄像头也可以用鼠标拖拽 / 点击画面</span>',
             busy: '摄像头被其他程序占用了<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">关闭微信视频 / 会议 / 相机等程序<br>再点这里重试</span>',
             constraint: '摄像头不支持的参数<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">在下方「设备与性能」里换一个摄像头</span>',
+            model: '手势模型加载失败<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">请检查网络后点击这里重试<br>首次加载约 16 MB，建议连接 Wi-Fi</span>',
             unknown: '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>'
           }[code] || '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>';
           off.style.display = 'flex';
@@ -1016,6 +1033,17 @@
   }
 
   async function boot() {
+    const ld = $('#loader');
+    const showLoaderError = (title, sub) => {
+      if (!ld) return;
+      ld.classList.remove('out');
+      ld.style.display = 'flex';
+      ld.innerHTML = '<div class="ldStar">✦</div><p style="line-height:2;letter-spacing:2px;max-width:84vw;text-align:center;color:rgba(233,200,132,.82)">' + title +
+        '<br><span style="font-size:9px;letter-spacing:.6px;opacity:.7">' + (sub || '') + '</span></p>' +
+        '<button type="button" style="margin-top:16px;padding:9px 22px;border-radius:99px;border:1px solid rgba(233,200,132,.5);background:rgba(233,200,132,.12);color:#f2d99b;font:inherit;font-size:12px;letter-spacing:2px">重新加载</button>';
+      const b = ld.querySelector('button');
+      if (b) b.addEventListener('click', () => location.reload());
+    };
     Engine.onStats = s => {
       $('#stFps').textContent = s.fps;
       $('#stCpu').textContent = s.cpu + '%';
@@ -1025,61 +1053,88 @@
       Engine.init({ canvas: $('#scene') });
     } catch (err) {
       console.error(err);
-      const ld = $('#loader');
-      if (ld) ld.innerHTML = '<div class="ldStar">✦</div><p style="line-height:2;letter-spacing:2px;max-width:82vw;text-align:center;color:rgba(233,200,132,.75)">当前浏览器无法启用 WebGL 渲染<br>请用最新版 Chrome / Edge 打开，并在浏览器设置中开启「硬件加速」后刷新</p>';
+      showLoaderError('当前浏览器无法启用 WebGL 渲染', '请用最新版 Safari / Chrome / Edge 打开，并关闭省电模式后刷新');
       return;
     }
     $('#scene').addEventListener('webglcontextlost', e => { e.preventDefault(); toast('图形上下文暂时丢失，正在恢复…'); });
-    // 旋转语境（星光散开 / 星光云）里的手掌摆动只用来旋转，不再当作"挥手换形态"；相框打开时挥手仍是下一张
-    if (HandTracker.setWaveGate) HandTracker.setWaveGate(() => frameOpen() || !(Engine.exploded || Engine.mode === 'cloud'));
-    if (Engine.ornTotal) { const so = $('#sOrn'); so.max = Math.min(1500, Engine.ornTotal); }
-    Engine.onOrbClick = i => openFrame(i);
 
-    // 本机回忆库：把之前放入的照片恢复回来（排在示例照片之前，保持最新放入的在最前）
+    // 载入层兜底：无论网络慢、照片挂起还是某个模块异常，都不能让开场层永远挡住页面点击
+    let loaderDone = false, loaderFallback = 0;
+    const finishLoader = () => {
+      if (loaderDone || !ld) return;
+      loaderDone = true;
+      clearTimeout(loaderFallback);
+      ld.classList.add('out');
+      setTimeout(() => { try { ld.style.visibility = 'hidden'; } catch (e) {} }, 650);
+    };
+    loaderFallback = setTimeout(finishLoader, 9000);
+
     try {
-      const stored = await loadStoredPhotos();
-      photoStoreReady = !!(await photoDB());
-      if (stored.length) {
-        stored.forEach(s => { customPhotoIdByUrl.set(s.url, s.id); objectURLs.push(s.url); });
-        photos = stored.map(s => s.url).concat(photos);
+      // 旋转语境（星光散开 / 星光云）里的手掌摆动只用来旋转，不再当作"挥手换形态"；相框打开时挥手仍是下一张
+      if (HandTracker.setWaveGate) HandTracker.setWaveGate(() => frameOpen() || !(Engine.exploded || Engine.mode === 'cloud'));
+      if (Engine.ornTotal) { const so = $('#sOrn'); so.max = Math.min(1500, Engine.ornTotal); }
+      Engine.onOrbClick = i => openFrame(i);
+
+      // 本机回忆库：把之前放入的照片恢复回来（排在示例照片之前，保持最新放入的在最前）；读写都有超时，不阻塞启动
+      try {
+        const stored = await loadStoredPhotos();
+        photoStoreReady = !!(await photoDB());
+        if (stored.length) {
+          stored.forEach(s => { customPhotoIdByUrl.set(s.url, s.id); objectURLs.push(s.url); });
+          photos = stored.map(s => s.url).concat(photos);
+        }
+      } catch (e) { photoStoreReady = false; }
+
+      settings = loadSettings();
+      // 存档里的挂载数可能来自「之前放过更多照片」的会话：按当前照片数先收回到滑块上限
+      settings.orbs = Math.min(settings.orbs, Math.max(1, photos.length), MAX_ORBS);
+      document.body.dataset.mode = Engine.mode;
+      syncControls();
+      bindPanel();
+      bindUI();
+      updateMeta();
+
+      await Engine.setPhotos(photos);
+      renderThumbs();
+
+      HandTracker.init($('#cam'), $('#camOverlay'), handCallbacks());
+
+      // 等画布至少绘出几帧后再淡出载入层；rAF 在省电/后台标签页可能很慢，同时加定时兜底
+      let painted = 0, hideScheduled = false;
+      const scheduleHide = () => {
+        if (hideScheduled) return; hideScheduled = true;
+        setTimeout(finishLoader, 420);
+      };
+      (function waitPainted() {
+        if (!ld) return;
+        if (++painted < 3) { requestAnimationFrame(waitPainted); return; }
+        scheduleHide();
+      })();
+      setTimeout(scheduleHide, 1800);
+
+      // 移动端不自动申请摄像头：iOS Safari / 微信要求摄像头必须由用户点击触发，否则会静默失败或检测不到画面
+      const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      const mobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+      if (!coarse && !mobileUA) {
+        setTimeout(() => { if (!HandTracker.active && !HandTracker.starting) toggleHands(); }, 1400);
       }
-    } catch (e) { photoStoreReady = false; }
 
-    settings = loadSettings();
-    // 存档里的挂载数可能来自「之前放过更多照片」的会话：按当前照片数先收回到滑块上限
-    settings.orbs = Math.min(settings.orbs, Math.max(1, photos.length), MAX_ORBS);
-    document.body.dataset.mode = Engine.mode;
-    syncControls();
-    bindPanel();
-    bindUI();
-    updateMeta();
-
-    await Engine.setPhotos(photos);
-    renderThumbs();
-
-    HandTracker.init($('#cam'), $('#camOverlay'), handCallbacks());
-
-    // 等画布至少绘出几帧后再淡出载入层，避免"画面还没出来黑块先退场"的断层
-    const ld = $('#loader');
-    let painted = 0;
-    (function waitPainted() {
-      if (!ld) return;
-      if (++painted < 3) { requestAnimationFrame(waitPainted); return; }
-      setTimeout(() => ld.classList.add('out'), 520);
-    })();
-    setTimeout(() => { if (!HandTracker.active) toggleHands(); }, 1400);
-
-    $('#selCam').addEventListener('change', async e => {
-      const want = e.target.value === 'default' ? null : e.target.value;
-      if (!HandTracker.active && !HandTracker.starting) return;
-      HandTracker.stop();
-      const ok = await HandTracker.start(want);
-      if (ok) {
-        toast('已切换摄像头');
-        const devs = await HandTracker.devices();
-        fillDevices(devs);
-      }
-    });
+      $('#selCam').addEventListener('change', async e => {
+        const want = e.target.value === 'default' ? null : e.target.value;
+        if (!HandTracker.active && !HandTracker.starting) return;
+        HandTracker.stop();
+        const ok = await HandTracker.start(want);
+        if (ok) {
+          toast('已切换摄像头');
+          const devs = await HandTracker.devices();
+          fillDevices(devs);
+        }
+      });
+    } catch (err) {
+      console.error(err);
+      clearTimeout(loaderFallback);
+      showLoaderError('页面加载遇到问题', '请刷新重试；如果仍失败，请换用 Safari / Chrome / Edge 打开');
+    }
   }
 
   // 调试/自动化测试入口（不影响正常使用）

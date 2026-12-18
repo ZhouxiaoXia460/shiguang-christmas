@@ -10,8 +10,10 @@
 
     function classifyError(e) {
       const name = e && e.name ? e.name : '';
+      const msg = e && e.message ? String(e.message) : '';
       if (location.protocol === 'file:') return 'insecure';
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'insecure';
+      if (S.status === 'loading' || /model|wasm|import|fetch|network|timeout/i.test(msg)) return 'model';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') return 'denied';
       if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'notfound';
       if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return 'busy';
@@ -20,6 +22,7 @@
     }
     let video = null, overlay = null, octx = null, landmarker = null, stream = null;
     let raf = 0, lastVideoTime = -1, lastHandAt = 0, cbs = {};
+    let lastPlayTry = 0, visBound = false;
     let smooth = null, hold = { name: '', since: 0, fired: false }, cooldown = {};
     let lastPinch = 9;
     let handPts = null;
@@ -101,6 +104,7 @@
       video = videoEl; overlay = overlayEl; octx = overlay.getContext('2d'); cbs = callbacks || {};
       resizeOverlay();
       if (!resizeBound) { resizeBound = true; window.addEventListener('resize', resizeOverlay); }
+      if (cbs.onStatus) cbs.onStatus(S.status, S);   // 同步「开启手势 / 点击开启摄像头」初始界面状态
     }
 
     function resizeOverlay() {
@@ -124,9 +128,8 @@
       const vision = await import(libUrl('libs/vision_bundle.mjs'));
       const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
       const base = { modelAssetPath: libUrl('libs/hand_landmarker.task') };
-      // 桌面优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，弱显卡与核显上更稳；触屏设备优先 GPU
-      const preferGPU = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-      const order = preferGPU ? ['GPU', 'CPU'] : ['CPU', 'GPU'];
+      // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
+      const order = ['CPU', 'GPU'];
       let lastErr = null;
       for (const delegate of order) {
         try {
@@ -161,9 +164,12 @@
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           const e = new Error('mediaDevices unavailable'); e.name = 'SecurityError'; throw e;
         }
-        // 逐级放宽约束：指定设备高清 → 指定设备默认 → 任意摄像头高清 → 任意摄像头
+        // 逐级放宽约束：触屏设备用 640×480（识别帧率更高、发热更少），桌面用 720p 高清
+        const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        const hd = coarse
+          ? { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }
+          : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
         const tries = [];
-        const hd = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
         if (deviceId) {
           tries.push({ deviceId: { exact: deviceId }, ...hd });
           tries.push({ deviceId: { ideal: deviceId }, ...hd });
@@ -188,8 +194,20 @@
         // 等待授权期间若被取消（停止 / 切设备 / 卸载），立即释放这条流，避免摄像头指示灯一直亮
         if (gen !== startGen) { myStream.getTracks().forEach(t => t.stop()); return false; }
         stream = myStream;
+        video.muted = true;
+        try { video.playsInline = true; video.setAttribute('playsinline', ''); } catch (e) {}
         video.srcObject = stream;
-        await video.play().catch(() => {});
+        try { await video.play(); } catch (e) {
+          // iOS / 微信偶发拦截自动播放：下一次触摸页面时恢复播放，保证后续检测循环能拿到帧
+          const resume = () => { if (video && video.srcObject) video.play().catch(() => {}); };
+          document.addEventListener('pointerdown', resume, { once: true });
+        }
+        if (!visBound) {
+          visBound = true;
+          document.addEventListener('visibilitychange', () => {
+            if (S.active && !document.hidden && video && video.paused) video.play().catch(() => {});
+          });
+        }
         if (gen !== startGen) {
           stream.getTracks().forEach(t => t.stop());
           if (video.srcObject === stream) video.srcObject = null;
@@ -199,7 +217,18 @@
         // 摄像头被拔掉 / 休眠 / 被系统收回时，自动回到未开启状态，避免一直显示「已开启」却识别不到
         const vt = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
         if (vt) vt.addEventListener('ended', () => { if (S.active) stop(); });
-        await loadModel();
+        let modelTimer = 0;
+        try {
+          await Promise.race([
+            loadModel(),
+            new Promise((_, reject) => {
+              modelTimer = setTimeout(() => {
+                const e = new Error('手势模型加载超时，请检查网络后重试');
+                e.name = 'ModelTimeoutError'; reject(e);
+              }, 60000);
+            })
+          ]);
+        } finally { clearTimeout(modelTimer); }
         if (gen !== startGen) {
           if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
           try { video.srcObject = null; } catch (e) {}
@@ -261,7 +290,9 @@
     function loop() {
       if (!S.active) return;
       raf = requestAnimationFrame(loop);
-      if (!video || video.readyState < 2) return;
+      if (!video) return;
+      if (video.paused && performance.now() - lastPlayTry > 1200) { lastPlayTry = performance.now(); video.play().catch(() => {}); }
+      if (video.readyState < 2) return;
       if (video.currentTime === lastVideoTime) return;
       lastVideoTime = video.currentTime;
       const now = performance.now();

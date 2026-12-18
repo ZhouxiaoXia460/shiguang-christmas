@@ -340,9 +340,9 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:none;border-ra
     radial-gradient(800px 600px at 78% 30%, rgba(18,42,38,.22), rgba(0,0,0,0) 70%),
     radial-gradient(ellipse at 50% 46%, #0a1422 0%, #07101c 45%, #03070e 100%);
   display:flex; flex-direction:column; align-items:center; justify-content:center;
-  transition:opacity .9s ease;
+  transition:opacity .55s ease, visibility 0s linear 0s;
 }
-#loader.out{opacity:0; pointer-events:none}
+#loader.out{opacity:0; pointer-events:none; visibility:hidden; transition:opacity .55s ease, visibility 0s linear .55s}
 #loader .ldStar{font-size:34px; color:var(--gold); text-shadow:0 0 30px rgba(233,200,132,.8); animation:ldPulse 2s infinite}
 #loader p{margin-top:16px; font-size:10px; letter-spacing:4px; color:rgba(233,200,132,.55)}
 #toast{

@@ -13,8 +13,9 @@
   const QUALITY = (function () {
     const tiers = {
       high:   { tier: 'high',   pixelRatio: 2,   samples: 4, particles: 1,    ornaments: 1,    snow: 1 },
-      medium: { tier: 'medium', pixelRatio: 1.5, samples: 2, particles: .62,  ornaments: .72,  snow: .7 },
-      low:    { tier: 'low',    pixelRatio: 1,   samples: 0, particles: .36,  ornaments: .45,  snow: .45 }
+      // 手机 / 平板默认档：保持 2x 像素比与接近满配的粒子 / 挂饰，不因竖屏就降成“糊树”
+      medium: { tier: 'medium', pixelRatio: 2,   samples: 0, particles: .78,  ornaments: .82,  snow: .75 },
+      low:    { tier: 'low',    pixelRatio: 1.5, samples: 0, particles: .52,  ornaments: .6,   snow: .5 }
     };
     const forced = new URLSearchParams(location.search).get('quality');
     let key;
@@ -22,9 +23,11 @@
     else {
       const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       const cores = navigator.hardwareConcurrency || 4;
-      const narrow = Math.min(window.innerWidth, window.innerHeight) < 500;
-      if (coarse && (narrow || cores <= 4)) key = 'low';
-      else if (coarse || cores <= 4) key = 'medium';
+      const dpr = window.devicePixelRatio || 1;
+      if (coarse) {
+        // 触屏设备：只有明确低配（少核且低分屏）才用低档；现代手机默认 2x 清晰档
+        key = (cores <= 4 && dpr < 2) ? 'low' : 'medium';
+      } else if (cores <= 4) key = 'medium';
       else key = 'high';
     }
     return Object.assign({ software: false }, tiers[key]);
@@ -1816,10 +1819,14 @@
     /* ---------- 启动 ---------- */
     function loadImages(urls) {
       return Promise.all(urls.map(u => new Promise(res => {
+        let done = false, tm = 0;
+        const fin = img => { if (done) return; done = true; clearTimeout(tm); res(img); };
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        img.onload = () => res(img);
-        img.onerror = () => res(null);
+        img.onload = () => fin(img);
+        img.onerror = () => fin(null);
+        // 移动网络偶发请求挂起时不能让整个启动流程永远等图：超时用暖金占位纹理继续
+        tm = setTimeout(() => fin(null), 8000);
         img.src = u;
       })));
     }
@@ -1905,7 +1912,12 @@
       if (inited) return;
       const canvas = opts.canvas;
       canvasEl = canvas;
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+      } catch (e) {
+        // 部分移动浏览器拒绝高性能 / 抗锯齿上下文：退回最基础的 WebGL 参数再试一次
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false });
+      }
       // 软件渲染器（SwiftShader / llvmpipe 等）不启用动态降分辨率，避免无意义地越降越糊
       try {
         const gl = renderer.getContext();
