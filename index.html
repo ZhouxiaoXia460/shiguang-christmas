@@ -6,11 +6,11 @@
 <title>拾光圣诞 · A Little Christmas Magic</title>
 <base id="assetBase" href="./">
 <script>
-  // GitHub Pages 在国内直连很慢：自动把 CSS / JS / 照片 / 模型切到 jsDelivr CDN（同一仓库），本地与其他托管保持相对路径
+  // GitHub Pages 在国内直连很慢：自动把 CSS / JS / 照片 / 模型切到 jsDelivr CDN（同一仓库的固定提交，避免 @main 缓存旧资源），本地与其他托管保持相对路径
   (function () {
     if (/(^|\.)github\.io$/i.test(location.hostname)) {
       var b = document.getElementById('assetBase');
-      if (b) b.href = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@main/';
+      if (b) b.href = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@afaf189b51a219db3e5ffb7eb916d9345d829f65/';
     }
   })();
 </script>
