@@ -10,8 +10,7 @@
   const DEFAULT_PHOTOS = ['photos/first.jpg',
     'photos/m1.jpg', 'photos/m2.jpg', 'photos/m3.jpg', 'photos/m4.jpg', 'photos/m5.jpg',
     'photos/m6.jpg', 'photos/m7.jpg', 'photos/m8.jpg', 'photos/m9.jpg', 'photos/m10.jpg',
-    'photos/m11.jpg', 'photos/m12.jpg', 'photos/m13.jpg', 'photos/m14.jpg',
-    'photos/d1.jpg', 'photos/d2.jpg', 'photos/d3.jpg', 'photos/d4.jpg', 'photos/d5.jpg', 'photos/d6.jpg'];
+    'photos/m11.jpg', 'photos/m12.jpg', 'photos/m13.jpg', 'photos/m14.jpg'];
 
   let photos = DEFAULT_PHOTOS.slice();
   const MAX_ORBS = 40; // 与引擎 setPhotos 上限一致：最多 40 张照片挂上树
@@ -25,7 +24,7 @@
   let clearArmedAt = 0;
 
   const DEFAULTS = {
-    camScale: 135, orbs: 21, orn: 450, color: '随光',
+    camScale: 135, orbs: 15, orn: 450, color: '随光',
     tree: 125, neb: 141, halo: 113, twinkle: 98,
     shadow: true, fire: true, ice: true, ornament: true, photoGlow: true, bells: true
   };
@@ -217,7 +216,7 @@
 
   function updateMeta() {
     const tail = photoStoreReady ? '放入的照片自动保存在本机浏览器，刷新不丢失。' : '照片只在本机处理，不会上传。';
-    $('#photoMeta').textContent = `已导入 ${photos.length} 张照片，展示 ${Math.min(photos.length, settings ? settings.orbs : 21, MAX_ORBS)} 张。${tail}`;
+    $('#photoMeta').textContent = `已导入 ${photos.length} 张照片，展示 ${Math.min(photos.length, settings ? settings.orbs : DEFAULT_PHOTOS.length, MAX_ORBS)} 张。${tail}`;
   }
 
   async function clearCustomPhotos() {
