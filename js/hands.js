@@ -25,77 +25,12 @@
     let lastPlayTry = 0, visBound = false;
     let lastDetectAt = 0, noFrameSince = 0, detectFail = 0, modelAttempts = 0, minDetectInterval = 0;
     let smooth = null, hold = { name: '', since: 0, fired: false }, cooldown = {};
-    let lastPinch = 9;
     let handPts = null;
-    let waveLock = false, lastPalmT = 0, palmHist = [];
-    // 挥手闸门：由页面按当前场景决定「挥手是否应该换形态」（例如星光散开 / 星光云旋转时不换）
-    let waveGate = null, lastGated = false;
-    function setWaveGate(fn) { waveGate = typeof fn === 'function' ? fn : null; lastGated = false; }
-
-    // 挥手检测 v3：任意手型都可以挥手（不再要求张开手掌 / ≥3 指，快挥糊成拳头也能挥），
-    // 用掌心（0/5/9/13/17 平均）的时间窗速度 + 单程摆幅判定：
-    //  · 速度取约 100ms 窗口差分，抗单帧抖动和掉帧（10fps / 掉帧 300ms 也能算准）；
-    //  · 一段摆动"快速掉头"或在端点"减速停住"都算完成：一次完整左右往返（甚至居中→右→左停住）就触发；
-    //  · 两段方向相反、每段 ≥6% 画面宽、合计 ≥13% 画面宽、整轮 ≤1.5s → 换形态。
-    function createWaveDetector(fire) {
-      const FAST = .42, SLOW = .17, MIN_AMP = .06, MIN_SUM = .13, WIN = 1500, COOL = 1200;
-      let hist = [], dir = 0, segStartX = 0, segStartT = 0, extX = 0, swings = [], firedT = -1e9, lastT = 0;
-      function reset() { hist.length = 0; dir = 0; segStartX = 0; extX = 0; swings.length = 0; lastT = 0; }
-      function windowVel(px, now) {
-        let ref = null;
-        for (let i = hist.length - 1; i >= 0; i--) {
-          if (now - hist[i].t >= 90) { ref = hist[i]; break; }
-        }
-        if (!ref) return null;
-        const dt = (now - ref.t) / 1000;
-        if (dt > .55) return null;
-        return { v: (px - ref.x) / dt, refX: ref.x };
-      }
-      function checkFire(now) {
-        while (swings.length && now - swings[0].t1 > WIN) swings.shift();
-        if (swings.length < 2) return false;
-        const a = swings[swings.length - 2], b = swings[swings.length - 1];
-        return a.dir !== b.dir && a.amp >= MIN_AMP && b.amp >= MIN_AMP &&
-          a.amp + b.amp >= MIN_SUM && now - a.t0 <= WIN && now - firedT > COOL;
-      }
-      function feed(px, now) {
-        if (lastT && now - lastT > 420) reset();   // 丢手/长时间掉帧：清空轨迹重新累计
-        lastT = now;
-        const m = hist.length ? windowVel(px, now) : null;
-        hist.push({ t: now, x: px });
-        while (hist.length > 18 || (hist.length && now - hist[0].t > 320)) hist.shift();
-        if (!m) {
-          if (dir === 0) segStartX = px;
-          return { fire: false, speed: 0 };
-        }
-        const speed = Math.abs(m.v), d = m.v > 0 ? 1 : -1;
-        if (dir === 0) {
-          if (speed > FAST) { dir = d; segStartX = m.refX; segStartT = now; extX = px; }
-          else segStartX = px;
-          return { fire: false, speed };
-        }
-        if (dir > 0) { if (px > extX) extX = px; } else if (px < extX) extX = px;
-        let fired = false;
-        if (speed > FAST && d !== dir) {
-          // 快速掉头：封存上一段摆动，从极值点开始反向新一段
-          const turnX = extX, t0 = segStartT;
-          const amp = Math.abs(turnX - segStartX);
-          if (amp >= MIN_AMP) swings.push({ t0, t1: now, amp, dir });
-          if (checkFire(now)) { fired = true; firedT = now; swings.length = 0; }
-          dir = d; segStartX = turnX; segStartT = now; extX = px;
-        } else if (speed < SLOW) {
-          // 在端点减速/停住：这一段也算完成（不需要用户再反向挥一下才被计入）
-          const amp = Math.abs(extX - segStartX);
-          if (amp >= MIN_AMP) swings.push({ t0: segStartT, t1: now, amp, dir });
-          if (checkFire(now)) { fired = true; firedT = now; swings.length = 0; }
-          dir = 0; segStartX = px; segStartT = now; extX = px;
-        }
-        if (fired && fire) fire();
-        return { fire: fired, speed };
-      }
-      return { feed, reset };
-    }
-    const waveDet = createWaveDetector(() => { if (cbs && cbs.onWave) cbs.onWave(); });
+    let palmHist = [];
+    // 取照片（OK / 捏合）与 1–4 指形态手势的容错状态：低帧率、识别抖动时不会因为单帧切换而清零重来
+    let pickCand = { active: false, since: 0, lastSeen: 0, fired: false, isOk: false };
+    let shapeCand = { active: false, n: 0, since: 0, lastSeen: 0, fired: false };
+    let lastPickAt = -1e9;
 
     const LINKS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]];
     const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -272,7 +207,10 @@
     }
 
     function clear() {
-      waveDet.reset(); waveLock = false; palmHist.length = 0;
+      palmHist.length = 0;
+      resetHold();
+      pickCand.active = false; pickCand.fired = false;
+      shapeCand.active = false; shapeCand.fired = false;
       if (cbs && cbs.onCursor) { try { cbs.onCursor(0, 0, false); } catch (e) {} }
       if (!octx || !overlay) return;
       octx.clearRect(0, 0, overlay.width, overlay.height);
@@ -359,33 +297,61 @@
       return smooth;
     }
 
+    function angleDeg(a, b, c) {
+      const ux = a.x - b.x, uy = a.y - b.y, vx = c.x - b.x, vy = c.y - b.y;
+      const len = Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1e-6;
+      return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / len))) * 180 / Math.PI;
+    }
+    function isExtended(l, mcp, pip, tip) {
+      if (dist(l[0], l[tip]) > dist(l[0], l[pip]) * 1.07) return true;
+      // 低分辨率 / 手指略朝镜头时距离比例会变小，补一个「指节伸直」判定
+      return angleDeg(l[mcp], l[pip], l[tip]) > 148 && dist(l[0], l[tip]) > dist(l[0], l[mcp]) * 1.12;
+    }
+    // 与 CSS 的 #cam { width:100%; height:100%; object-fit:cover } 保持一致：
+    // 把视频归一化坐标映射到摄像头窗口内（扣除 cover 裁切），避免骨架/光标和手错位
+    function viewMap() {
+      const ew = (overlay && overlay.clientWidth) || 640;
+      const eh = (overlay && overlay.clientHeight) || 480;
+      const vw = (video && video.videoWidth) || 640;
+      const vh = (video && video.videoHeight) || 480;
+      const scale = Math.max(ew / vw, eh / vh);
+      const dw = vw * scale, dh = vh * scale;
+      return { ew, eh, dw, dh, ox: (dw - ew) / 2, oy: (dh - eh) / 2 };
+    }
+
     function recognise(l, now) {
       const scale = dist(l[0], l[9]) || .16;
       const ext = {
-        index: dist(l[0], l[8]) > dist(l[0], l[6]) * 1.12,
-        middle: dist(l[0], l[12]) > dist(l[0], l[10]) * 1.12,
-        ring: dist(l[0], l[16]) > dist(l[0], l[14]) * 1.12,
-        pinky: dist(l[0], l[20]) > dist(l[0], l[18]) * 1.12
+        index: isExtended(l, 5, 6, 8),
+        middle: isExtended(l, 9, 10, 12),
+        ring: isExtended(l, 13, 14, 16),
+        pinky: isExtended(l, 17, 18, 20)
       };
       const thumbI = dist(l[4], l[5]) / scale;
       const thumbP = dist(l[4], l[17]) / scale;
       const thumbC = dist(l[4], l[9]) / scale;   // 拇指尖到中指根（掌心）：内扣时贴近掌心，张开时远离
       const thumbExt = thumbI > .58;
-      // 「拇指内扣」：拇指尖贴近掌心，且离小指根部不远；用来把 4 指（暖心）和 5 指张开手掌（散开）分开
-      const thumbFolded = thumbC < .50 && thumbP < 1.07;
+      // 「拇指内扣」：拇指尖贴近掌心，且离小指根部不远；伸不直也算内扣，用来把 4 指（暖心）和 5 指张开手掌（散开）分开
+      const thumbFolded = (thumbC < .56 && thumbP < 1.12) || !thumbExt;
       const n = (ext.index ? 1 : 0) + (ext.middle ? 1 : 0) + (ext.ring ? 1 : 0) + (ext.pinky ? 1 : 0);
       const pinchD = dist(l[4], l[8]) / scale;
       const peace = ext.index && ext.middle && !ext.ring && !ext.pinky;
-      const ok = pinchD < .38 && ext.middle && ext.ring && ext.pinky;
       // 1 / 2 / 3 / 4 指分别对应 圣诞树 / 星光云 / 圣诞花环 / 暖心（拇指内扣）
       const one = ext.index && !ext.middle && !ext.ring && !ext.pinky;
       const three = ext.index && ext.middle && ext.ring && !ext.pinky;
       const four = n === 4 && thumbFolded;
       const palm = n >= 4 && !four;
       const fist = n === 0;
+      // OK / 捏合：拇指食指贴近即可取照片；其余三指伸直算标准 OK，姿势不标准判成捏合也照样能取
+      const pinched = pinchD < .44;
+      const ok = pinched && ext.middle && ext.ring && ext.pinky;
+      const pinch = pinched && !ok && n >= 1 && !palm && !four;
 
-      // 指尖光标（镜像到屏幕）
-      const cx = 1 - l[8].x, cy = l[8].y;
+      // 指尖光标（按 cover 裁切比例换算，再镜像到屏幕）
+      const vm = viewMap();
+      const dx = (l[8].x * vm.dw - vm.ox) / vm.ew;
+      const dy = (l[8].y * vm.dh - vm.oy) / vm.eh;
+      const cx = 1 - dx, cy = dy;
       S.cursor.x = innerWidth * (.5 + (cx - .5) * 1.1);
       S.cursor.y = innerHeight * (.5 + (cy - .5) * 1.1);
       S.cursor.v = true;
@@ -393,54 +359,39 @@
 
       // 手势名
       let g = '';
-      if (palm) g = 'palm'; else if (fist) g = 'fist';
-      else if (ok) g = 'ok'; else if (pinchD < .38) g = 'pinch';
+      if (ok) g = 'ok'; else if (pinch) g = 'pinch';
+      else if (palm) g = 'palm'; else if (fist) g = 'fist';
       else if (four) g = 'four'; else if (peace) g = 'two';
       else if (three) g = 'three'; else if (one) g = 'one';
       S.gesture = g;
       if (cbs.onGestureName) cbs.onGestureName(g);
       if (cbs.onDiag) cbs.onDiag({ hand: true, gesture: g, size: scale, edge: Math.min(l[8].x, 1 - l[8].x, l[8].y, 1 - l[8].y) < .055 });
 
-      // 捏合：瞬间触发。标准 OK 手势（其余三指伸直）已经由 onOk 负责，这里不再重复触发，
-      // 否则"捏合开框 → 320ms 后 OK 保持再触发"会把刚打开的照片当成"再比一次"立刻放下
-      if (n >= 2 && !ok && pinchD < .36 && lastPinch >= .36 && now - (cooldown.pinch || 0) > 0) {
-        cooldown.pinch = now + 1100;
-        if (cbs.onPinch) cbs.onPinch(S.cursor.x, S.cursor.y);
-        if (window.XmasAudio) XmasAudio.chime(true);
-      }
-      lastPinch = pinchD;
-
-      // 挥手检测 v3：任意手型都可以挥（不再要求张开手掌 / ≥3 指）；掌心水平速度 + 单程摆幅
-      const palmX = 1 - (l[0].x + l[5].x + l[9].x + l[13].x + l[17].x) / 5;
-      const palmY = (l[0].y + l[5].y + l[9].y + l[13].y + l[17].y) / 5;
-      const gated = !!(waveGate && !waveGate());
-      // 进入 / 离开「旋转语境」时清空挥手轨迹，避免切换瞬间把残留摆动拼成一次假挥手
-      if (gated !== lastGated) { waveDet.reset(); lastGated = gated; }
-      const waveRes = waveDet.feed(palmX, now);
-      if (palm) lastPalmT = now;
-      else if (waveLock && now - lastPalmT > 320) waveLock = false;
-      if (waveRes.fire) {
-        if (gated) {
-          // 正在旋转星海 / 星光云：这次挥动只用于旋转，不换形态（通知页面可给一次轻提示）
-          if (cbs.onWaveBlocked) { try { cbs.onWaveBlocked(); } catch (e) {} }
-        } else if (cbs.onWave) {
-          cbs.onWave();
+      // 取照片：OK 与捏合共用同一套「稳定保持」判定；在 ok / pinch 之间抖动也不会清零重来
+      const pickNow = ok || pinch;
+      if (pickNow) {
+        if (!pickCand.active || now - pickCand.lastSeen > 180) {
+          pickCand = { active: true, since: now, lastSeen: now, fired: false, isOk: ok };
+        } else {
+          pickCand.lastSeen = now;
+          if (ok) pickCand.isOk = true;
         }
-        // 刚挥完手：在手离开当前姿态前锁住保持类手势，避免挥完立刻误触 散开 / 比数字 / OK / 握拳
-        waveLock = palm;
-        hold = { name: g || 'waveLock', since: now, fired: true };
-      } else if (waveRes.speed > .36 && !hold.fired) {
-        // 手在快速横向移动时不累计"保持"计时，避免挥手途中误触其它手势
-        resetHold();
+        if (!pickCand.fired && now - pickCand.since >= 240 && now - lastPickAt > 1100) {
+          pickCand.fired = true; lastPickAt = now;
+          if (pickCand.isOk) { if (cbs.onOk) cbs.onOk(S.cursor.x, S.cursor.y); }
+          else if (cbs.onPinch) cbs.onPinch(S.cursor.x, S.cursor.y);
+        }
+      } else if (pickCand.active && now - pickCand.lastSeen > 180) {
+        pickCand.active = false; pickCand.fired = false;
       }
-      // 松手/换成别的手势即重置保持状态：再比一次同一个手势才能再次触发
-      if (hold.name && hold.name !== 'waveLock' && hold.name !== g) resetHold();
 
       // 张开手掌的「静止 / 移动」判定（全形态手掌旋转用）：
       // 近 460ms 内掌心横/纵向跨度超过 4% 画面宽度算「在移动」→ 旋转，不累计散开计时；
       // 停稳约 0.45 秒才触发「张开手掌 · 星光散落」（圣诞云 / 散开语境下由页面忽略散开）
+      const palmX = 1 - (l[0].x + l[5].x + l[9].x + l[13].x + l[17].x) / 5;
+      const palmY = (l[0].y + l[5].y + l[9].y + l[13].y + l[17].y) / 5;
       let palmMoving = false;
-      if (palm && !waveLock) {
+      if (palm) {
         palmHist.push({ t: now, x: palmX, y: palmY });
         while (palmHist.length && now - palmHist[0].t > 460) palmHist.shift();
         let minX = 9, maxX = -9, minY = 9, maxY = -9;
@@ -452,22 +403,34 @@
         palmMoving = (maxX - minX) > .04 || (maxY - minY) > .04;
       } else palmHist.length = 0;
       if (cbs.onPose) {
-        try { cbs.onPose((S.cursor.x / innerWidth) * 2 - 1, (S.cursor.y / innerHeight) * 2 - 1, !!(palm && !waveLock), palmMoving); } catch (e) {}
+        try { cbs.onPose((S.cursor.x / innerWidth) * 2 - 1, (S.cursor.y / innerHeight) * 2 - 1, !!palm, palmMoving); } catch (e) {}
       }
 
-      if (palm) {
-        if (waveLock) hold = { name: 'palm', since: now, fired: true };
-        else if (palmMoving) resetHold();   // 手掌在移动 = 旋转，不累计"散开"的保持计时
-        else fire('palm', 420, now, () => { if (cbs.onPalm) cbs.onPalm(); });
+      if (hold.name && hold.name !== g) resetHold();
+      if (pickCand.active) {
+        resetHold();
+      } else {
+        if (palm) {
+          if (palmMoving) resetHold();   // 手掌在移动 = 旋转，不累计「散开」的保持计时
+          else fire('palm', 420, now, () => { if (cbs.onPalm) cbs.onPalm(); });
+        }
+        if (fist) fire('fist', 500, now, () => { if (cbs.onFist) cbs.onFist(); });
       }
-      if (fist) fire('fist', 500, now, () => { if (cbs.onFist) cbs.onFist(); });
-      if (ok) fire('ok', 320, now, () => { if (cbs.onOk) cbs.onOk(S.cursor.x, S.cursor.y); });
-      // 1 / 2 / 3 / 4 指：停稳约 0.34 秒切换到对应形态（冷却 0.8 秒，方便连续切形态）
-      const shapeHold = n => fire(['', 'one', 'two', 'three', 'four'][n], 340, now, () => { if (cbs.onShape) cbs.onShape(n); }, 800);
-      if (one) shapeHold(1);
-      else if (peace || n === 2 && g === 'two') shapeHold(2);
-      else if (three) shapeHold(3);
-      else if (four) shapeHold(4);
+
+      // 1 / 2 / 3 / 4 指：停稳约 0.34 秒切换到对应形态；
+      // 带 170ms 容错，低帧率下识别在相邻帧抖一下不会清零重来
+      const shapeN = pickCand.active ? 0 : (one ? 1 : peace ? 2 : three ? 3 : four ? 4 : 0);
+      if (shapeN) {
+        if (!shapeCand.active || shapeCand.n !== shapeN || now - shapeCand.lastSeen > 170) {
+          shapeCand = { active: true, n: shapeN, since: now, lastSeen: now, fired: false };
+        } else shapeCand.lastSeen = now;
+        if (!shapeCand.fired && now - shapeCand.since >= 340) {
+          shapeCand.fired = true;
+          if (cbs.onShape) cbs.onShape(shapeN);
+        }
+      } else if (shapeCand.active && now - shapeCand.lastSeen > 170) {
+        shapeCand.active = false; shapeCand.fired = false;
+      }
     }
     let lastDiagAt = 0, diagCanvas = null, diagCtx = null;
 
@@ -490,9 +453,17 @@
 
     function draw(l, res) {
       if (!octx) return;
+      // 摄像头窗口尺寸会随响应式断点 / 实时镜头大小滑杆变化，每帧校准画布内部分辨率，避免拉伸错位
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      const wantW = Math.max(2, Math.round(overlay.clientWidth * dpr));
+      const wantH = Math.max(2, Math.round(overlay.clientHeight * dpr));
+      if (overlay.width !== wantW || overlay.height !== wantH) { overlay.width = wantW; overlay.height = wantH; }
       const w = overlay.width, h = overlay.height;
       octx.clearRect(0, 0, w, h);
-      const X = p => (1 - p.x) * w, Y = p => p.y * h;
+      // 按 object-fit:cover 的裁切比例映射，再与视频的 scaleX(-1) 一起镜像，骨架才能严丝合缝贴在手部
+      const vm = viewMap();
+      const X = p => (1 - ((p.x * vm.dw - vm.ox) / vm.ew)) * w;
+      const Y = p => ((p.y * vm.dh - vm.oy) / vm.eh) * h;
 
       octx.lineCap = 'round'; octx.lineJoin = 'round';
       octx.shadowColor = 'rgba(86,255,142,.85)'; octx.shadowBlur = 7;
@@ -511,16 +482,32 @@
       octx.shadowBlur = 10; octx.strokeStyle = 'rgba(140,255,180,.55)'; octx.lineWidth = 1.2;
       octx.beginPath(); octx.arc(tx, ty, Math.max(7, w / 42), 0, 7); octx.stroke();
       octx.shadowBlur = 0;
+      // 摄像头卡片左上角显示当前识别到的手势，方便确认手有没有被正确识别
+      const label = { ok: 'OK 取照片', pinch: '捏合取照片', palm: '张开手掌', fist: '握拳', one: '1 指', two: '2 指', three: '3 指', four: '4 指' }[S.gesture];
+      if (label) {
+        const cssW = overlay.clientWidth || w;
+        const k = w / cssW;
+        const fs = Math.round((cssW < 190 ? 9 : 11) * k);
+        octx.font = '600 ' + fs + 'px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        octx.textBaseline = 'middle';
+        const tw = octx.measureText(label).width;
+        const bx = 6 * k, by = 6 * k, bh = fs + 7 * k;
+        octx.fillStyle = 'rgba(6,14,10,.68)';
+        octx.beginPath();
+        if (octx.roundRect) octx.roundRect(bx, by, tw + 12 * k, bh, 5 * k);
+        else octx.rect(bx, by, tw + 12 * k, bh);
+        octx.fill();
+        octx.fillStyle = 'rgba(214,255,228,.96)';
+        octx.fillText(label, bx + 6 * k, by + bh / 2 + .5 * k);
+      }
     }
 
     return {
-      init, start, stop, S, setWaveGate,
-      _makeWaveDetector: createWaveDetector, _recognise: recognise,
+      init, start, stop, S, _recognise: recognise,
       get active() { return S.active; },
       get starting() { return starting; },
       get latency() { return S.latency; },
       get gesture() { return S.gesture; },
-      get waveGate() { return waveGate; },
       async devices() {
         try {
           const list = await navigator.mediaDevices.enumerateDevices();

@@ -19,7 +19,6 @@
   let settingsVisible = true;
   let handStarted = false;
   let handTip = '';
-  let lastWaveBlockedToast = 0;
   let lastMoveHint = 0;
   let clearArmedAt = 0;
 
@@ -252,7 +251,7 @@
     if (okReleaseTimer || !frameOkAutoClose || !okHeld) return;
     okReleaseTimer = setTimeout(() => {
       okReleaseTimer = 0;
-      if (frameOpen() && frameOkAutoClose && okHeld && lastHandG !== 'ok') lowerFrame('👌 松开手 · 照片已放下');
+      if (frameOpen() && frameOkAutoClose && okHeld && lastHandG !== 'ok' && lastHandG !== 'pinch') lowerFrame('👌 松开手 · 照片已放下');
     }, delay == null ? 160 : delay);
   }
 
@@ -659,6 +658,8 @@
       if (n === 2) switchFrameByHand(1);
       return;
     }
+    // 刚收下照片的瞬间不换形态：避免收照片和「1 指回圣诞树」被连在一起同时触发
+    if (performance.now() - frameClosedAt < 550) return;
     const m = MODES[n - 1];
     const already = Engine.mode === m && !Engine.exploded;
     hint('count');
@@ -946,7 +947,7 @@
         Engine.setHand(nx, ny, active && !frameOpen());
       },
       onPose(nx, ny, palm, moving) {
-        // 张开手掌（且未处于挥手锁定）时允许引擎进入「手掌旋转」；树 / 花环 / 暖心只认张开手掌，散开 / 星光云任意手型都能转
+        // 张开手掌时允许引擎进入「手掌旋转」；树 / 花环 / 暖心只认张开手掌，散开 / 星光云任意手型都能转
         Engine.setHandPalm(!!palm && !frameOpen());
         if (palm && moving && performance.now() - lastMoveHint > 1500) { lastMoveHint = performance.now(); hint('move'); }
       },
@@ -954,9 +955,9 @@
         lastHandG = g || '';
         // 手离开 OK / 捏合 姿态（放下手、换成别的动作）后才重新允许用 OK/捏合 放下照片
         if (g !== 'ok' && g !== 'pinch') frameCloseArmed = true;
-        // OK 开框后：一旦离开 OK 姿态（160ms 防抖，避免单帧抖动误关），自动把照片放下
+        // OK 开框后：一旦离开 OK / 捏合 姿态（160ms 防抖，避免单帧抖动误关），自动把照片放下
         if (frameOpen() && frameOkAutoClose && okHeld) {
-          if (g === 'ok') cancelOkRelease();
+          if (g === 'ok' || g === 'pinch') cancelOkRelease();
           else scheduleOkRelease(160);
         }
       },
@@ -990,6 +991,8 @@
       },
       onFist() {
         if (frameOpen()) { lowerFrame('✊ 握拳 · 照片已放下'); return; }
+        // 刚放下照片时，这一拳只负责收照片：手还保持握拳时绝不再同时触发聚拢 / 回树
+        if (performance.now() - frameClosedAt < 1100) return;
         hint('fist'); Engine.gather(); XmasAudio.chime(false); toast('✊ 握拳 · 星光归来');
       },
       onPeace() { setShapeByCount(2); },
@@ -1013,23 +1016,8 @@
           return;
         }
         hint('ok');
-        gesturePickPhoto('🤏 捏合', 'pinch');
-      },
-      onWave() {
-        if (frameOpen()) { switchFrameByHand(1); return; }
-        hint('wave');
-        const idx = (MODES.indexOf(Engine.mode) + 1) % MODES.length;
-        setMode(MODES[idx]);
-        XmasAudio.bells();
-        toast('👋 挥手 · ' + (['星空散作云', '照片编成花环', '星光聚成一颗心', '回到圣诞树'][idx === 0 ? 3 : idx - 1] || ''));
-      },
-      onWaveBlocked() {
-        // 星光散开 / 星光云时手掌滑动用于旋转星海，这次挥动不换形态；偶尔轻提示一次怎么换形态（10 秒内不重复）
-        const now = performance.now();
-        if (now - lastWaveBlockedToast < 10000) return;
-        lastWaveBlockedToast = now;
-        if (Engine.mode === 'cloud') toast('✋ 星光云中旋转 · 比 ☝️ 回圣诞树后再挥手换形态');
-        else toast('✋ 旋转星海中 · 比 ✊ 聚回后可挥手换形态');
+        // 手机端 OK 与捏合统一走「开框后松开手自动放下」，不再区分标准 OK / 捏合
+        gesturePickPhoto('👌 随机取图', 'ok');
       }
     };
   }
@@ -1124,8 +1112,6 @@
     loaderFallback = setTimeout(finishLoader, 9000);
 
     try {
-      // 旋转语境（星光散开 / 星光云）里的手掌摆动只用来旋转，不再当作"挥手换形态"；相框打开时挥手仍是下一张
-      if (HandTracker.setWaveGate) HandTracker.setWaveGate(() => frameOpen() || !(Engine.exploded || Engine.mode === 'cloud'));
       if (Engine.ornTotal) { const so = $('#sOrn'); so.max = Math.min(1500, Engine.ornTotal); }
       Engine.onOrbClick = i => openFrame(i);
 

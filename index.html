@@ -46,9 +46,8 @@
   <span data-g="palm"><i>🖐</i>散开</span>
   <span data-g="move"><i>✋</i>旋转</span>
   <span data-g="fist"><i>✊</i>聚合</span>
-  <span data-g="count"><i>1–4</i>形态</span>
+  <span data-g="count"><i>1–4</i>换形态</span>
   <span data-g="ok"><i>👌</i>随机取照片</span>
-  <span data-g="wave"><i>👋</i>换形态</span>
 </div>
 
 <div id="topTools">
@@ -193,18 +192,17 @@
 <div id="guideModal" class="hidden">
   <div class="gdCard">
     <h3>手势指南</h3>
-    <p class="gdSub">所有识别都在本地完成，画面不会上传</p>
+    <p class="gdSub">四种形态只用 1–4 指切换；所有识别都在本地完成，画面不会上传</p>
     <div class="gdList">
       <div><span class="ic">☝️</span><b>1 指 · 圣诞树</b><em>只伸食指，停稳约 0.35 秒 → 圣诞树形态</em></div>
       <div><span class="ic">✌️</span><b>2 指 · 星光云</b><em>食指 + 中指，停稳约 0.35 秒 → 星光云形态</em></div>
       <div><span class="ic">3️⃣</span><b>3 指 · 圣诞花环</b><em>食指 + 中指 + 无名指，停稳约 0.35 秒 → 圣诞花环形态</em></div>
       <div><span class="ic">4️⃣</span><b>4 指 · 暖心</b><em>四指伸直、拇指内扣（张开的五指是「散开」），停稳约 0.35 秒 → 暖心形态</em></div>
       <div><span class="ic">🖐</span><b>张开手掌</b><em>五指张开停稳约半秒，满树星光散落；移动手掌时是旋转，不会散开（星光云形态下不散开）</em></div>
-      <div><span class="ic">✋</span><b>移动手掌</b><em>圣诞树 / 花环 / 暖心：张开手掌左右 / 上下移动即可旋转整棵树；星光散开或星光云：任意手型移动都能转动整片星海（此时不会触发挥手换形态）</em></div>
+      <div><span class="ic">✋</span><b>移动手掌</b><em>圣诞树 / 花环 / 暖心：张开手掌左右 / 上下移动即可旋转整棵树；星光散开或星光云：任意手型移动都能转动整片星海（不会切换形态）</em></div>
       <div><span class="ic">✊</span><b>握拳</b><em>星光磁吸归来，聚回当前形态（星光云里聚回星云，想回圣诞树比 ☝️）</em></div>
       <div><span class="ic">👌</span><b>OK / 捏合</b><em>随机从树上取一颗回忆：被选中的照片星球会先亮起，一道流星沿着轨迹飞到眼前；开框后松开 OK 手势，照片会自动放下</em></div>
-      <div><span class="ic">👋</span><b>快速挥手</b><em>任意手型左右摆一个来回即可（可停住），依次切换：树 · 云 · 花环 · 暖心（星光散开 / 星光云旋转时不触发，比 ☝️ 回树后再挥）</em></div>
-      <div><span class="ic">🖼️</span><b>相框打开时</b><em>✌️ / 👋 下一张 · 🖐 上一张 · ✊ 放下 · 比 👌 后松开手自动放下</em></div>
+      <div><span class="ic">🖼️</span><b>相框打开时</b><em>✌️ 下一张 · 🖐 上一张 · ✊ 放下 · 比 👌 后松开手自动放下</em></div>
     </div>
     <p class="gdSub gdKeys" style="margin-top:8px;line-height:1.8">键盘：E 散开 · Q 聚合 · T 成树 · S 散开 · 1–4 换形态 · H 隐藏 / 显示界面</p>
     <button id="btnGuideClose" class="gold">知道了</button>
