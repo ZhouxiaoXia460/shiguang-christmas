@@ -1106,6 +1106,8 @@
       if (loaderDone || !ld) return;
       loaderDone = true;
       clearTimeout(loaderFallback);
+      // 载入层即将淡出这一刻才启动开场生长动画（此前在 init 里启动会被载入层挡住大半甚至整段播完）
+      try { if (Engine.playIntro) Engine.playIntro(); } catch (e) {}
       ld.classList.add('out');
       setTimeout(() => { try { ld.style.visibility = 'hidden'; } catch (e) {} }, 650);
     };

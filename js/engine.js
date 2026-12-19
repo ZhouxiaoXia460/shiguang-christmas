@@ -15,8 +15,9 @@
   const QUALITY = (function () {
     const tiers = {
       high:   { tier: 'high',   pixelRatio: 2,   samples: 4, particles: 1,    ornaments: 1,    snow: 1 },
-      // 手机 / 平板默认档：保持 2x 像素比与接近满配的粒子 / 挂饰，不因竖屏就降成“糊树”
-      medium: { tier: 'medium', pixelRatio: 2,   samples: 0, particles: .70,  ornaments: .82,  snow: .75 },
+      // 手机 / 平板默认档：像素比按屏幕真实 DPR（最高 3×，2× 屏的手机在 3× 物理像素屏上会被放大发糊），
+      // 并保留较高粒子 / 挂饰比例，不因竖屏就降成“糊树”
+      medium: { tier: 'medium', pixelRatio: 3,   samples: 0, particles: .70,  ornaments: .82,  snow: .75 },
       low:    { tier: 'low',    pixelRatio: 1.5, samples: 0, particles: .44,  ornaments: .6,   snow: .5 }
     };
     const forced = new URLSearchParams(location.search).get('quality');
@@ -211,6 +212,7 @@
       const r = 184;
       g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 7); g.clip();
       const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return null;
       const sc = Math.max((r * 2) / iw, (r * 2) / ih);
       g.drawImage(img, cx - iw * sc / 2, cy - ih * sc / 2, iw * sc, ih * sc);
       // 暖色氛围 + 玻璃高光（克制，保持照片本色）
@@ -1298,18 +1300,24 @@
         );
       }
       if (m === 'wreath') {
-        const a = o.wangle;
+        // 照片不再沿着花环描出第二圈：像回忆碎片一样松散漂浮在花环中心，画面里只保留粒子与蝴蝶结组成的一圈花环
+        const a = o.a0 + time * .055;
+        const rad = .35 + Math.sqrt(o.phase / 6.2832) * 1.55;
         return new THREE.Vector3(
-          Math.cos(a) * 3.58 + Math.sin(time * .8 + o.phase) * .02,
-          1.9 + Math.sin(a) * 3.58,
-          .72 + Math.sin(time * 1.2 + o.phase) * .05
+          Math.cos(a) * rad,
+          1.9 + Math.sin(a) * rad,
+          -.45 + (o.hseed / 6.2832) * 1.05
         );
       }
       if (m === 'heart') {
-        const a = o.hp;
-        const hx = 16 * Math.pow(Math.sin(a), 3);
-        const hy = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
-        return new THREE.Vector3(hx * .215 * .92, 2.3 + hy * .215 * .92, .5 + Math.sin(time + o.hseed) * .05);
+        // 照片不再勾出一颗小心形：收拢成心形中央的一团暖光碎片，画面里只有一颗粒子大爱心
+        const a = o.a0 - time * .05;
+        const rad = .25 + Math.sqrt(o.phase / 6.2832) * 1.15;
+        return new THREE.Vector3(
+          Math.cos(a) * rad * 1.15,
+          2.45 + Math.sin(a) * rad * .95,
+          -.45 + (o.hseed / 6.2832) * 1.05
+        );
       }
       const a = o.a0 + time * .055;
       const fit = clamp(camera.aspect / .9, .76, 1);
@@ -1847,8 +1855,8 @@
           if (stats.fps < 28) { lowFpsStreak++; highFpsStreak = 0; }
           else if (stats.fps > 52) { highFpsStreak++; lowFpsStreak = 0; }
           else { lowFpsStreak = 0; highFpsStreak = 0; }
-          // 触屏设备最低渲染比例抬到 0.8（2x 屏即 1.6x 物理像素），动态降载时也不至于糊；桌面维持 0.62
-          const minScale = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? .8 : .62;
+          // 触屏设备最低渲染比例抬到 0.85（3x 屏仍有 2.55x 物理像素），动态降载时也不至于糊；桌面维持 0.62
+          const minScale = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? .85 : .62;
           if (lowFpsStreak >= 4 && renderScale > minScale) {
             renderScale = Math.max(minScale, renderScale * .85); lowFpsStreak = 0; highFpsStreak = 0; resize();
           } else if (highFpsStreak >= 14 && renderScale < 1) {
@@ -2013,17 +2021,47 @@
 
     /* ---------- 启动 ---------- */
     function loadImages(urls) {
-      return Promise.all(urls.map(u => new Promise(res => {
-        let done = false, tm = 0;
-        const fin = img => { if (done) return; done = true; clearTimeout(tm); res(img); };
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => fin(img);
-        img.onerror = () => fin(null);
-        // 移动网络偶发请求挂起时不能让整个启动流程永远等图：超时用暖金占位纹理继续
-        tm = setTimeout(() => fin(null), 8000);
-        img.src = u;
-      })));
+      // 手机网络下图片可能走得慢或 CDN 偶发失败：每个地址给出主地址（CDN / 原地址）+ 同源回退地址，
+      // 逐个重试并放宽超时，加载成功且真正解码出宽高才算数，避免静默变成“只有黄色圆圈”的占位球
+      const sleepRetry = ms => new Promise(r => setTimeout(r, ms));
+      function loadOne(u) {
+        const cands = [];
+        try {
+          const abs = new URL(u, document.baseURI);
+          const isHttp = /^https?:$/i.test(abs.protocol);
+          cands.push({ url: abs.href, cross: isHttp && abs.origin !== location.origin });
+          // 默认照片走 CDN 时，若 CDN 超时/失败，回退到当前页面同源目录下的 photos/（GitHub Pages 直连）
+          if (isHttp && abs.origin !== location.origin && /\/photos\//.test(abs.pathname)) {
+            const local = new URL(u, location.href);
+            if (local.href !== abs.href) cands.push({ url: local.href, cross: false });
+          }
+        } catch (e) {
+          cands.push({ url: u, cross: false });
+        }
+        const tryCand = (ci, retried) => new Promise(res => {
+          if (ci >= cands.length) return res(null);
+          const c = cands[ci];
+          const img = new Image();
+          if (c.cross) img.crossOrigin = 'anonymous';
+          else img.removeAttribute('crossorigin');
+          let done = false;
+          const fin = (ok) => {
+            if (done) return; done = true; clearTimeout(tm);
+            if (ok && img.naturalWidth > 0 && img.naturalHeight > 0) return res(img);
+            if (ci + 1 < cands.length) { tryCand(ci + 1, retried).then(res); return; }
+            // 最后一个候选仍失败：稍等片刻再试一次（应对移动网络瞬时抖动），仍失败才返回占位
+            if (!retried) { sleepRetry(700).then(() => tryCand(ci, true)).then(res); return; }
+            res(null);
+          };
+          const tm = setTimeout(() => fin(false), ci === 0 ? 16000 : 14000);
+          img.decoding = 'async';
+          img.onload = () => fin(true);
+          img.onerror = () => fin(false);
+          img.src = c.url;
+        });
+        return tryCand(0, false);
+      }
+      return Promise.all(urls.map(loadOne));
     }
 
     async function setPhotos(urls) {
@@ -2032,7 +2070,10 @@
       // 释放上一批照片纹理（反复放入新照片时不会一直占着显存）
       orbTextures.forEach(t => { try { t.dispose(); } catch (e) {} });
       orbTextures = imgs.map((img) => {
-        if (img) return orbTexture(img);
+        if (img) {
+          const tex = orbTexture(img);
+          if (tex) return tex;
+        }
         const c = document.createElement('canvas'); c.width = c.height = 256;
         const g = c.getContext('2d');
         const gr = g.createRadialGradient(128, 128, 8, 128, 128, 120);
@@ -2046,15 +2087,21 @@
     }
 
     function playIntro() {
-      if (FAST) { introK = 1; introActive = false; return; }
+      if (FAST) { introK = 1; introActive = false; cam.intro = 1; return; }
       // 开场：复刻 zwxll/galaxy-christmas-tree —— 星盘旋转展开，树体自底向上螺旋生长（着色器 uIntro 驱动）
       introT = 0; introK = 0; introActive = true;
+      cam.intro = 0;
       systems.forEach(sys => {
         sys.morph = null;
         sys.exploded = false;
         sys.pos.set(sys.targets.tree);
         sys.geo.attributes.position.needsUpdate = true;
         sys.mat.uniforms.uIntro.value = 0;
+      });
+      // 照片星球从外围星尘中飞入（与树体同步生长）
+      orbs.forEach(o => {
+        o.popped = false;
+        o.morph = { from: new THREE.Vector3(rand(-11, 11), rand(-1, 9), rand(-5, 5)), t: 0, dur: 2.7 };
       });
       // 挂饰：先藏在星尘球壳里，待树冠过半后飞入归位（与树体生长错峰）
       ornIntroT = 0;
@@ -2134,7 +2181,7 @@
       buildTreeSystems();
       buildTargets();
       buildTreeExtras();
-      playIntro();
+      // 开场不在载入层背后空跑：由 app 在载入层开始淡出时调用 playIntro()，确保用户真正看到完整的星盘展开 + 树体生长
       if (FAST) cam.intro = 1;
       applySettings(settings);
       bindPointer(canvas);
@@ -2146,7 +2193,7 @@
     }
 
     return {
-      init, setPhotos, setMode, explode, gather, applySettings, resize, setHand, setHandPalm, capture,
+      init, setPhotos, setMode, explode, gather, applySettings, resize, setHand, setHandPalm, capture, playIntro,
       pickOrb, nearestOrb, randomOrb, getOrbScreen, flareOrb,
       getRotation: () => ({ x: world.rotation.x, y: world.rotation.y }),
       get handPalm() { return !!(state.hand.active && state.hand.palm); },
