@@ -229,9 +229,9 @@
       var swUrl = new URL('sw.js', location.href).href;
       navigator.serviceWorker.register(swUrl).then(function (reg) {
         if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        // SW 激活后分三次上报页面实际加载到的资源：初始资源 → 开场字体 / 照片 → 手势模型（若自动开启）
+        // SW 激活后分多次上报页面实际加载到的资源：初始资源 → 开场字体 → 渐进加载的照片 → 手势模型
         navigator.serviceWorker.ready.then(function (readyReg) {
-          [600, 5200, 15000].forEach(function (ms) {
+          [600, 2500, 5200, 9000, 15000, 24000, 38000].forEach(function (ms) {
             setTimeout(function () { cacheLoadedResources(readyReg); }, ms);
           });
         }).catch(function () {});

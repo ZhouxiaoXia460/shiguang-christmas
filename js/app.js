@@ -7,12 +7,34 @@
   const isCompactViewport = () => window.innerWidth <= 820 || (window.innerHeight <= 500 && window.innerWidth <= 950);
   const isWeChat = () => /MicroMessenger/i.test(navigator.userAgent || '');
 
-  const DEFAULT_PHOTOS = ['photos/first.jpg',
-    'photos/m1.jpg', 'photos/m2.jpg', 'photos/m3.jpg', 'photos/m4.jpg', 'photos/m5.jpg',
-    'photos/m6.jpg', 'photos/m7.jpg', 'photos/m8.jpg', 'photos/m9.jpg', 'photos/m10.jpg',
-    'photos/m11.jpg', 'photos/m12.jpg', 'photos/m13.jpg', 'photos/m14.jpg'];
+  const DEFAULT_PHOTOS = ['photos/opt/first.webp',
+    'photos/opt/m1.webp', 'photos/opt/m2.webp', 'photos/opt/m3.webp', 'photos/opt/m4.webp', 'photos/opt/m5.webp',
+    'photos/opt/m6.webp', 'photos/opt/m7.webp', 'photos/opt/m8.webp', 'photos/opt/m9.webp', 'photos/opt/m10.webp',
+    'photos/opt/m11.webp', 'photos/opt/m12.webp', 'photos/opt/m13.webp', 'photos/opt/m14.webp'];
 
   let photos = DEFAULT_PHOTOS.slice();
+  // 默认照片一律按页面同源地址展示（不受 <base> 的 CDN 重写影响），避免 jsDelivr 跳 raw.githubusercontent 时缩略图 / 相框空白
+  function photoDisplayCandidates(url) {
+    if (!url || /^(blob:|data:)/i.test(url)) return [url];
+    const list = [];
+    const add = u => {
+      try {
+        const abs = new URL(u, location.href).href;
+        if (!list.includes(abs)) list.push(abs);
+      } catch (e) { if (!list.includes(u)) list.push(u); }
+    };
+    add(url);
+    const m = String(url).match(/^photos\/opt\/([^/?#]+)\.webp(\?.*)?$/i);
+    if (m) add('photos/' + m[1] + '.jpg');
+    return list;
+  }
+  function setPhotoImg(img, url) {
+    const cands = photoDisplayCandidates(url);
+    let i = 0;
+    const next = () => { if (i >= cands.length) return; img.src = cands[i++]; };
+    img.onerror = () => { if (i < cands.length) next(); };
+    next();
+  }
   const MAX_ORBS = 40; // 与引擎 setPhotos 上限一致：最多 40 张照片挂上树
   let objectURLs = [];
   let settings = null;
@@ -143,7 +165,8 @@
     photos.forEach((url, i) => {
       const b = document.createElement('button');
       b.className = 'thumb'; b.title = '看一看这张回忆';
-      const img = document.createElement('img'); img.src = url; img.alt = '';
+      const img = document.createElement('img'); img.alt = '';
+      setPhotoImg(img, url);
       b.appendChild(img);
       b.addEventListener('click', () => openFrame(i));
       box.appendChild(b);
@@ -169,7 +192,8 @@
       }
       photos.forEach((url, i) => {
         const row = document.createElement('div'); row.className = 'plRow';
-        row.innerHTML = `<img src="${url}" alt=""><span>第${i + 1}张</span><b>查看</b>`;
+        row.innerHTML = '<img alt=""><span>第' + (i + 1) + '张</span><b>查看</b>';
+        setPhotoImg(row.querySelector('img'), url);
         if (isBlobUrl(url)) {
           const cid = customPhotoIdByUrl.get(url);
           const del = document.createElement('button');
@@ -321,7 +345,7 @@
         void frame.offsetWidth;
         frame.classList.add('fmPop');
       }
-      nxt.src = url;
+      nxt.src = pre.src || url;
       layoutFrame(pre.naturalWidth ? pre : nxt);
       nxt.classList.remove('fmOutLeft', 'fmOutRight', 'fmInLeft', 'fmInRight');
       cur.classList.add('show');
@@ -340,10 +364,16 @@
       }, 330);
     };
     const pre = new Image();
-    pre.onload = apply;
-    pre.onerror = apply;
-    pre.src = url;
-    if (pre.complete) apply();
+    const frameCands = photoDisplayCandidates(url);
+    let fci = 0;
+    const loadNextFrameImg = () => {
+      if (fci >= frameCands.length) { apply(); return; }
+      pre.onload = apply;
+      pre.onerror = () => { fci++; loadNextFrameImg(); };
+      pre.src = frameCands[fci];
+      if (pre.complete && pre.naturalWidth) apply();
+    };
+    loadNextFrameImg();
   }
   function stepFrame(d) {
     if (!frameOpen() || !photos.length) return;

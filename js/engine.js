@@ -61,6 +61,8 @@
     let treeLights = null;
     let photoURLs = [];
     let orbTextures = [];
+    let photoLoadToken = 0;
+    let orbFallbackTex = null;
     let spinner = { vx: 0, vy: 0, rotX: 0, manualT: -1e9 };
     let mouse = { x: -999, y: -999, nx: 0, ny: 0 };
     let cam = { zDist: 21, px: 0, py: 0, intro: 0, introDur: 3.6 };
@@ -247,6 +249,55 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       g.beginPath(); g.arc(cx, cy, r + 9, -2.42, -1.38); g.stroke();
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 4;
+      return t;
+    }
+
+    // 照片尚未到达时的占位：深蓝金边圆章 + 中央四角星（透明背景圆形，绝不出现刺眼黄色方块）
+    function orbPlaceholderTexture() {
+      const s = 512, c = document.createElement('canvas'); c.width = c.height = s;
+      const g = c.getContext('2d'), cx = s / 2, cy = s / 2, r = 184;
+      let halo = g.createRadialGradient(cx, cy, r * .92, cx, cy, s * .5);
+      halo.addColorStop(0, 'rgba(255,214,148,0)');
+      halo.addColorStop(.82, 'rgba(255,214,148,.10)');
+      halo.addColorStop(1, 'rgba(255,214,148,0)');
+      g.fillStyle = halo; g.fillRect(0, 0, s, s);
+      g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 7); g.clip();
+      let bg = g.createRadialGradient(cx - r * .28, cy - r * .34, 4, cx, cy, r);
+      bg.addColorStop(0, '#23345c'); bg.addColorStop(.5, '#0d1730'); bg.addColorStop(1, '#060b18');
+      g.fillStyle = bg; g.fillRect(cx - r, cy - r, r * 2, r * 2);
+      const pts = [[-72, -66, 1.5, .55], [58, -84, 1.2, .45], [92, 20, 1.4, .5], [-98, 42, 1.1, .45], [-34, 96, 1.2, .4], [72, 82, 1, .4], [18, -34, 1, .35], [-56, -12, 1, .35]];
+      pts.forEach(([x, y, rad, al]) => {
+        g.beginPath(); g.arc(cx + x, cy + y, rad, 0, 7);
+        g.fillStyle = 'rgba(255,231,182,' + al + ')'; g.fill();
+      });
+      g.save(); g.translate(cx, cy - 2);
+      let glow = g.createRadialGradient(0, 0, 0, 0, 0, 54);
+      glow.addColorStop(0, 'rgba(255,238,196,.95)'); glow.addColorStop(1, 'rgba(255,204,120,0)');
+      g.fillStyle = glow; g.beginPath(); g.arc(0, 0, 54, 0, 7); g.fill();
+      g.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = -Math.PI / 2 + i * Math.PI / 4;
+        const rad = i % 2 === 0 ? 38 : 8.5;
+        const x = Math.cos(a) * rad, y = Math.sin(a) * rad;
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.closePath();
+      const sg = g.createLinearGradient(0, -38, 0, 38);
+      sg.addColorStop(0, '#fff8e2'); sg.addColorStop(.55, '#f4d58f'); sg.addColorStop(1, '#c8994a');
+      g.fillStyle = sg; g.fill();
+      g.restore(); g.restore();
+      g.lineWidth = 2; g.strokeStyle = 'rgba(255,248,226,.30)';
+      g.beginPath(); g.arc(cx, cy, r - 1.5, 0, 7); g.stroke();
+      g.lineWidth = 6;
+      const rg = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+      rg.addColorStop(0, '#7d5c28'); rg.addColorStop(.32, '#e7cd97'); rg.addColorStop(.54, '#c9a468');
+      rg.addColorStop(.78, '#96713a'); rg.addColorStop(1, '#e6cc96');
+      g.strokeStyle = rg; g.beginPath(); g.arc(cx, cy, r + 9, 0, 7); g.stroke();
+      g.lineWidth = 2; g.strokeStyle = 'rgba(255,244,210,.26)';
+      g.beginPath(); g.arc(cx, cy, r + 22, 0, 7); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(cx, cy, r + 9, -2.42, -1.38); g.stroke();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       return t;
     }
 
@@ -1252,7 +1303,8 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       const n = photoURLs.length;
       for (let i = 0; i < n; i++) {
         const holder = new THREE.Group();
-        const tex = orbTextures[i];
+        const ownTex = orbTextures[i] || null;
+        const tex = ownTex || orbFallbackTex;
         const mat = new THREE.SpriteMaterial({
           map: tex, transparent: true, depthWrite: false, depthTest: true,
           blending: THREE.NormalBlending, opacity: 1
@@ -1280,7 +1332,8 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
           a0, r: rand(3.42, 4.68), y: BASE_Y + .9 + u * (H - 2.9), phase: rand(0, 6.28),
           wangle: (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2,
           hp: (i / Math.max(1, n)) * Math.PI * 2, hseed: rand(0, 6.28),
-          vel: new THREE.Vector3(), spin: rand(.2, .6), morph: null, scale: baseScale, hoverK: 0, popped: false, scK: 1, flare: 0
+          vel: new THREE.Vector3(), spin: rand(.2, .6), morph: null, scale: baseScale, hoverK: 0, popped: false, scK: 1, flare: 0,
+          photoFade: ownTex ? 1 : 0, photoReady: !!ownTex
         });
       }
       // 开场：照片从星尘中汇聚
@@ -1740,6 +1793,10 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
         const fl = o.flare;
         const hs = (1 + .26 * o.hoverK + .72 * Math.sin(Math.min(1, fl) * Math.PI * .5)) * o.scK * shake;
         o.sprite.scale.set(.64 * o.scale * hs, .64 * o.scale * hs, 1);
+        if (o.photoFade < 1) {
+          o.photoFade = Math.min(1, o.photoFade + dt * 2.8);
+          o.sprite.material.opacity = o.photoFade;
+        } else if (o.sprite.material.opacity !== 1) o.sprite.material.opacity = 1;
         if (o.glow) {
           o.glow.scale.set(1.1 * o.scale * hs, 1.1 * o.scale * hs, 1);
           const tw = .22 + .1 * Math.sin(time * 2 + o.phase) + .3 * o.hoverK + .48 * Math.sin(Math.min(1, fl) * Math.PI * .5);
@@ -2035,71 +2092,107 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       h.palm = !!(palm && h.active);
     }
 
-    /* ---------- 启动 ---------- */
-    function loadImages(urls) {
-      // 手机网络下图片可能走得慢或 CDN 偶发失败：每个地址给出主地址（CDN / 原地址）+ 同源回退地址，
-      // 逐个重试并放宽超时，加载成功且真正解码出宽高才算数，避免静默变成“只有黄色圆圈”的占位球
-      const sleepRetry = ms => new Promise(r => setTimeout(r, ms));
-      function loadOne(u) {
-        const cands = [];
-        try {
-          const abs = new URL(u, document.baseURI);
-          const isHttp = /^https?:$/i.test(abs.protocol);
-          cands.push({ url: abs.href, cross: isHttp && abs.origin !== location.origin });
-          // 默认照片走 CDN 时，若 CDN 超时/失败，回退到当前页面同源目录下的 photos/（GitHub Pages 直连）
-          if (isHttp && abs.origin !== location.origin && /\/photos\//.test(abs.pathname)) {
-            const local = new URL(u, location.href);
-            if (local.href !== abs.href) cands.push({ url: local.href, cross: false });
-          }
-        } catch (e) {
-          cands.push({ url: u, cross: false });
-        }
-        const tryCand = (ci, retried) => new Promise(res => {
-          if (ci >= cands.length) return res(null);
+    /* ---------- 照片加载：同源优先 + 单张渐进淡入 + 自动重试 ---------- */
+    function photoCandidates(u) {
+      const out = [], seen = new Set();
+      const add = (url, cross) => { if (!url || seen.has(url)) return; seen.add(url); out.push({ url, cross }); };
+      if (/^(blob:|data:)/i.test(u)) { add(u, false); return out; }
+      let localAbs = null, baseAbs = null;
+      try { localAbs = new URL(u, location.href); } catch (e) {}
+      try { baseAbs = new URL(u, document.baseURI); } catch (e) {}
+      const isHttp = x => x && /^https?:$/i.test(x.protocol);
+      // 优化版 webp 读不到时回退原始 jpg（老浏览器 / 文件缺失也能显示）
+      const alts = [];
+      const mo = String(u).match(/^photos\/opt\/([^/?#]+)\.webp(\?.*)?$/i);
+      if (mo) alts.push('photos/' + mo[1] + '.jpg');
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) {
+        // 默认照片优先走页面同源（GitHub Pages 直连），避免 jsDelivr→raw.githubusercontent 的跳转在部分网络被重置 / 超时
+        [u].concat(alts).forEach(rel => {
+          if (!isHttp(localAbs)) return;
+          try { const x = new URL(rel, location.href); if (isHttp(x)) add(x.href, x.origin !== location.origin); } catch (e) {}
+        });
+        [u].concat(alts).forEach(rel => {
+          if (!isHttp(baseAbs)) return;
+          try { const x = new URL(rel, document.baseURI); if (isHttp(x)) add(x.href, x.origin !== location.origin); } catch (e) {}
+        });
+        if (!out.length) add(u, false);
+      } else if (isHttp(baseAbs)) {
+        add(baseAbs.href, baseAbs.origin !== location.origin);
+      } else {
+        add(u, false);
+      }
+      return out;
+    }
+
+    function loadPhotoImage(u) {
+      const cands = photoCandidates(u);
+      return new Promise(resolve => {
+        const tryCand = ci => {
+          if (ci >= cands.length) return resolve(null);
           const c = cands[ci];
           const img = new Image();
           if (c.cross) img.crossOrigin = 'anonymous';
           else img.removeAttribute('crossorigin');
           let done = false;
-          const fin = (ok) => {
+          const fin = ok => {
             if (done) return; done = true; clearTimeout(tm);
-            if (ok && img.naturalWidth > 0 && img.naturalHeight > 0) return res(img);
-            if (ci + 1 < cands.length) { tryCand(ci + 1, retried).then(res); return; }
-            // 最后一个候选仍失败：稍等片刻再试一次（应对移动网络瞬时抖动），仍失败才返回占位
-            if (!retried) { sleepRetry(700).then(() => tryCand(ci, true)).then(res); return; }
-            res(null);
+            if (ok && img.naturalWidth > 0 && img.naturalHeight > 0) return resolve(img);
+            try { img.onload = img.onerror = null; img.src = ''; } catch (e) {}
+            tryCand(ci + 1);
           };
-          const tm = setTimeout(() => fin(false), ci === 0 ? 16000 : 14000);
+          const tm = setTimeout(() => fin(false), c.cross ? 18000 : 28000);
           img.decoding = 'async';
           img.onload = () => fin(true);
           img.onerror = () => fin(false);
           img.src = c.url;
-        });
-        return tryCand(0, false);
+        };
+        tryCand(0);
+      });
+    }
+
+    function loadImages(urls) { return Promise.all(urls.map(loadPhotoImage)); }
+
+    function applyPhotoTexture(i, img, token) {
+      if (token !== photoLoadToken) return false;
+      const tex = orbTexture(img);
+      if (!tex) return false;
+      const prev = orbTextures[i];
+      if (prev && prev !== orbFallbackTex) { try { prev.dispose(); } catch (e) {} }
+      orbTextures[i] = tex;
+      const o = orbs[i];
+      if (o) {
+        o.sprite.material.map = tex;
+        o.sprite.material.opacity = 0;
+        o.sprite.material.needsUpdate = true;
+        o.photoFade = 0;
+        o.photoReady = true;
       }
-      return Promise.all(urls.map(loadOne));
+      return true;
+    }
+
+    function startPhotoLoad(i, u, token, attempt) {
+      loadPhotoImage(u).then(img => {
+        if (token !== photoLoadToken) return;
+        if (img && applyPhotoTexture(i, img, token)) return;
+        if (attempt < 4) {
+          const delays = [1500, 3500, 6000, 9000];
+          setTimeout(() => { if (token === photoLoadToken) startPhotoLoad(i, u, token, attempt + 1); }, delays[attempt] || 9000);
+        }
+      }).catch(() => {});
     }
 
     async function setPhotos(urls) {
+      const token = ++photoLoadToken;
       photoURLs = urls.slice(0, 40);
-      const imgs = await loadImages(photoURLs);
-      // 释放上一批照片纹理（反复放入新照片时不会一直占着显存）
-      orbTextures.forEach(t => { try { t.dispose(); } catch (e) {} });
-      orbTextures = imgs.map((img) => {
-        if (img) {
-          const tex = orbTexture(img);
-          if (tex) return tex;
-        }
-        const c = document.createElement('canvas'); c.width = c.height = 256;
-        const g = c.getContext('2d');
-        const gr = g.createRadialGradient(128, 128, 8, 128, 128, 120);
-        gr.addColorStop(0, '#f7dfa8'); gr.addColorStop(1, '#5a3f1c');
-        g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
-        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-      });
+      if (!orbFallbackTex) orbFallbackTex = orbPlaceholderTexture();
+      orbTextures.forEach(t => { if (t && t !== orbFallbackTex) { try { t.dispose(); } catch (e) {} } });
+      orbTextures = new Array(photoURLs.length).fill(null);
+      // 先用深蓝金星圆章占位，立刻生成照片星球；每张照片后台独立加载，到达后原地淡入替换
+      // 不再等到全部加载完才出现，也不会因为个别图片慢/失败就变成难看的黄色方块
       makeOrbGroup();
       introPlayed = true;
       applySettings(settings);
+      photoURLs.forEach((u, i) => startPhotoLoad(i, u, token, 0));
     }
 
     function playIntro() {
@@ -2217,6 +2310,9 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       get mode() { return state.mode; },
       get exploded() { return state.exploded; },
       get orbCount() { return orbs.length; },
+      get photoLoaded() { return orbTextures.reduce((n, t) => n + (t ? 1 : 0), 0); },
+      get photoTotal() { return photoURLs.length; },
+      get photoReady() { return photoURLs.length > 0 && orbTextures.every(Boolean); },
       get ornTotal() { return ornTotal; },
       get quality() { return QUALITY.tier; },
       get introK() { return introK; },
