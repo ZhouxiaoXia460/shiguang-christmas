@@ -1695,10 +1695,14 @@
       }
 
       // 照片星球
+      const hidePhoto = state.mode === 'wreath' || state.mode === 'heart';
       orbs.forEach((o, i) => {
-        const vis = i < settings.orbs;
-        o.group.visible = vis;
-        if (!vis) return;
+        if (i >= settings.orbs) { o.group.visible = false; return; }
+        // 花环 / 暖心只保留粒子拼出的唯一造型：照片星球平滑缩小隐藏，避免在中心或轮廓上又拼出第二个小造型
+        const scT = state.exploded ? 1.75 : hidePhoto ? 0 : 1;
+        o.scK += (scT - o.scK) * Math.min(1, dt * (hidePhoto ? 4.5 : 3.2));
+        if (hidePhoto && o.scK < .02) { o.group.visible = false; return; }
+        o.group.visible = true;
         if (state.exploded && !o.morph) {
           o.group.position.addScaledVector(o.vel, dt);
           o.vel.multiplyScalar(.985);
@@ -1716,9 +1720,8 @@
         const hovT = (i === hoverIdx) ? 1 : 0;
         o.hoverK += (hovT - o.hoverK) * Math.min(1, dt * 12);
         if (o.flare > 0) o.flare = Math.max(0, o.flare - dt * 1.45);
-        // 参照 526★ particle.js：散开时照片放大（×1.75）并轻微浮动
-        const scT = state.exploded ? 1.75 : 1;
-        o.scK += (scT - o.scK) * Math.min(1, dt * 3.2);
+        // 参照 526★ particle.js：散开时照片放大（×1.75）并轻微浮动；花环 / 暖心时平滑缩到 0
+        o.scK = Math.max(0, o.scK);
         const shake = state.exploded ? 1 + .05 * Math.sin(time * 2.2 + o.phase) : 1;
         // 被 OK 手势取走作流星时，原地亮一下并放大，清楚标出这颗回忆是从哪里飞出的
         const fl = o.flare;
