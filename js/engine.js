@@ -67,6 +67,7 @@
     let hoverIdx = -1, orbHoverK = 0, modeDimCur = 1;
     let introPlayed = false;
     let introK = 1, introT = 0, introActive = false, camLift = 0;
+let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移让出顶部祝福文字，文字淡出时平滑归位
     // 星河底座自转角的 CPU 侧累积量：树 / 云 / 散开时缓慢增加；花环 / 暖心平面形态时平滑归零并冻结，保证所有粒子层完全重合为同一个造型
     let baseSpin = 0;
     const INTRO_DUR = 3.6;
@@ -1645,13 +1646,15 @@
       camLift += (wantLift - camLift) * Math.min(1, dt * 2.2);
       cam.px += (mouse.nx - cam.px) * Math.min(1, dt * 2.0);
       cam.py += (mouse.ny - cam.py) * Math.min(1, dt * 2.0);
-      const fitBack = clamp((.85 / camera.aspect - 1), 0, 1.1) * 2.8;
+      openingShift += ((openingFocus ? 1 : 0) - openingShift) * Math.min(1, dt * (openingFocus ? 1.7 : 2.3));
+      const openK = openingShift * clamp((.92 - camera.aspect) / .3, 0, 1);
+      const fitBack = clamp((.85 / camera.aspect - 1), 0, 1.1) * 2.8 + openK * .8;
       camera.position.set(
         cam.px * .95 * ie,
         1.9 + camLift * 6.4 + (1 - ie) * 2.6 - cam.py * .55 * ie,
         cam.zDist - camLift * 1.9 + fitBack + (1 - ie) * 13 + Math.sin(time * .22) * .22 * ie
       );
-      camera.lookAt(0, 1.35 + camLift * 1.02 + (1 - ie) * .2, 0);
+      camera.lookAt(0, 1.35 + camLift * 1.02 + (1 - ie) * .2 + openK * 1.22, 0);
 
       // 粒子
       const planarMode = state.mode === 'wreath' || state.mode === 'heart';
@@ -2207,6 +2210,7 @@
 
     return {
       init, setPhotos, setMode, explode, gather, applySettings, resize, setHand, setHandPalm, capture, playIntro,
+      setOpeningFocus: on => { openingFocus = !!on; },
       pickOrb, nearestOrb, randomOrb, getOrbScreen, flareOrb,
       getRotation: () => ({ x: world.rotation.x, y: world.rotation.y }),
       get handPalm() { return !!(state.hand.active && state.hand.palm); },

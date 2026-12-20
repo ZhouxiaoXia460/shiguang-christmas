@@ -838,6 +838,7 @@
   });
     document.addEventListener('keydown', e => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.body.classList.contains('intro-pending')) return;
       if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
       // 手势指南打开时只响应 Esc，避免在弹窗里按键误改后面的场景
       const guide = $('#guideModal');
@@ -1100,6 +1101,21 @@
     }
     $('#scene').addEventListener('webglcontextlost', e => { e.preventDefault(); toast('图形上下文暂时丢失，正在恢复…'); });
 
+    // 电脑端自动开启手势；移动端必须由用户点击触发摄像头
+    const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    const mobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    const maybeAutoStartHands = () => {
+      if (coarse || mobileUA) return;
+      setTimeout(() => {
+        if (document.body.classList.contains('intro-pending')) return;
+        if (!HandTracker.active && !HandTracker.starting) toggleHands();
+      }, 1450);
+    };
+    const revealFallback = () => {
+      document.body.classList.remove('intro-pending');
+      document.body.classList.add('ui-reveal', 'intro-done');
+    };
+
     // 载入层兜底：无论网络慢、照片挂起还是某个模块异常，都不能让开场层永远挡住页面点击
     let loaderDone = false, loaderFallback = 0;
     const finishLoader = () => {
@@ -1110,6 +1126,22 @@
       try { if (Engine.playIntro) Engine.playIntro(); } catch (e) {}
       ld.classList.add('out');
       setTimeout(() => { try { ld.style.visibility = 'hidden'; } catch (e) {} }, 650);
+
+      // 开场仪式：树体生长 + 右侧逐字手写祝福 → 停留 → 淡出 → 星光揭幕 + 按键错峰出场
+      setTimeout(() => {
+        try {
+          if (window.IntroOpening && window.IntroOpening.start) {
+            window.IntroOpening.start({ onDone: maybeAutoStartHands });
+          } else {
+            revealFallback();
+            maybeAutoStartHands();
+          }
+        } catch (err) {
+          console.error(err);
+          revealFallback();
+          maybeAutoStartHands();
+        }
+      }, 220);
     };
     loaderFallback = setTimeout(finishLoader, 9000);
 
@@ -1155,11 +1187,7 @@
       setTimeout(scheduleHide, 1800);
 
       // 移动端不自动申请摄像头：iOS Safari / 微信要求摄像头必须由用户点击触发，否则会静默失败或检测不到画面
-      const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-      const mobileUA = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-      if (!coarse && !mobileUA) {
-        setTimeout(() => { if (!HandTracker.active && !HandTracker.starting) toggleHands(); }, 1400);
-      }
+      // 电脑端自动开启由 finishLoader 里的开场仪式结束回调（maybeAutoStartHands）触发
 
       $('#selCam').addEventListener('change', async e => {
         const want = e.target.value === 'default' ? null : e.target.value;
@@ -1187,7 +1215,9 @@
     getOkAutoClose: () => frameOkAutoClose,
     getMeteor: () => (meteor ? { phase: meteor.phase, src: meteor.src, dst: meteor.dst } : null),
     cancelMeteor,
-    setShapeByCount
+    setShapeByCount,
+    isIntroPending: () => document.body.classList.contains('intro-pending'),
+    introOpening: window.IntroOpening || null
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

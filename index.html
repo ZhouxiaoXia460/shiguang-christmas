@@ -3,7 +3,30 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070b18">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="拾光圣诞 · 把回忆，藏进一树星光。3D 粒子手势圣诞树与回忆相框，照片只保存在本机。">
+<meta name="application-name" content="拾光圣诞">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="拾光圣诞">
+<meta name="format-detection" content="telephone=no">
 <title>拾光圣诞 · A Little Christmas Magic</title>
+<!-- 图标以同源绝对地址写入，且必须在 <base> 之前：既不受后续 CDN 重写影响，iOS 也能尽早识别 apple-touch-icon -->
+<script>
+  (function () {
+    function add(rel, file, attrs) {
+      var l = document.createElement('link');
+      l.rel = rel;
+      l.href = new URL(file, location.href).href;
+      if (attrs) Object.keys(attrs).forEach(function (k) { l.setAttribute(k, attrs[k]); });
+      document.head.appendChild(l);
+    }
+    add('icon', 'assets/icons/favicon-32.png', { type: 'image/png', sizes: '32x32' });
+    add('apple-touch-icon', 'assets/icons/apple-touch-icon.png', { sizes: '180x180' });
+  })();
+</script>
 <base id="assetBase" href="./">
 <script>
   // GitHub Pages 在国内直连很慢：自动把 CSS / JS / 照片 / 模型切到 jsDelivr CDN（同一仓库的固定提交，避免 @main 缓存旧资源），本地与其他托管保持相对路径
@@ -14,16 +37,36 @@
     }
   })();
 </script>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='88'>🎄</text></svg>">
+<script>
+  // PWA manifest 必须与页面同源（不受 <base> 的 jsDelivr 重写影响），且要跟着托管子路径走
+  (function () {
+    var l = document.createElement('link');
+    l.rel = 'manifest';
+    l.href = new URL('manifest.webmanifest', location.href).href;
+    document.head.appendChild(l);
+  })();
+</script>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/fonts-longcang.css">
+<link rel="stylesheet" href="css/intro.css">
+<link rel="stylesheet" href="css/pwa.css">
 <link rel="stylesheet" href="css/photo-drop.css">
 </head>
-<body>
+<body class="intro-pending">
 
 <canvas id="scene"></canvas>
   <div id="cloudTint"></div>
   <div id="vignette"></div>
   <canvas id="meteorLayer" aria-hidden="true"></canvas>
+
+<!-- 开场：右侧手写祝福（逐字打印），随后星光揭幕进入正式界面 -->
+<div id="introPoetry" class="intro-poetry hidden" aria-hidden="true">
+  <div class="poetry-letter">
+    <div id="poetryTo" class="poetry-to"></div>
+    <div id="poetryLines" class="poetry-lines"></div>
+  </div>
+</div>
+<canvas id="revealFx" aria-hidden="true"></canvas>
 
 <div id="ui">
 
@@ -53,6 +96,7 @@
 <div id="topTools">
   <div class="local">本地运行 · 照片不上传</div>
   <button id="btnFull" class="ghost">全屏体验</button>
+  <button id="btnInstall" class="ghost" type="button" title="安装到桌面 / 主屏幕，离线也能打开"><span class="lbl-long">安装到桌面</span><span class="lbl-short">安装</span></button>
 </div>
 
 <div id="handTools">
@@ -209,6 +253,17 @@
   </div>
 </div>
 
+<!-- 安装到桌面 / 主屏幕 指引 -->
+<div id="installModal" class="hidden">
+  <div class="gdCard instCard" role="dialog" aria-modal="true" aria-labelledby="instTitle">
+    <h3 id="instTitle">安装到桌面</h3>
+    <p class="gdSub" id="instSub">像原生 App 一样全屏打开，离线也能看这一树星光</p>
+    <div class="instSteps" id="instSteps"></div>
+    <p class="instNote" id="instNote"></p>
+    <button id="btnInstallClose" class="gold">知道了</button>
+  </div>
+</div>
+
 <!-- 载入（放在 #ui 之外：fixed 才能相对整个视口铺满，避免非 16:9 屏幕上下/左右露边割裂） -->
 <div id="loader">
   <div class="ldStar">✦</div>
@@ -222,7 +277,9 @@
 <script defer src="js/audio.js"></script>
 <script defer src="js/engine.js"></script>
 <script defer src="js/hands.js"></script>
+<script defer src="js/intro.js"></script>
 <script defer src="js/app.js"></script>
 <script defer src="js/photo-drop.js"></script>
+<script defer src="js/pwa.js"></script>
 </body>
 </html>
