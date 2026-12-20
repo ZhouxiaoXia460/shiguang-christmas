@@ -224,7 +224,8 @@
   }
 
   if (swAllowed) {
-    window.addEventListener('load', function () {
+    // pwa.js 是 defer 脚本：DOM 已解析完即可注册，不必等 load（图片 / 字体加载慢时 load 可能延迟很久）
+    (function registerSW() {
       var swUrl = new URL('sw.js', location.href).href;
       navigator.serviceWorker.register(swUrl).then(function (reg) {
         if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -237,7 +238,7 @@
       }).catch(function (err) {
         console.warn('[pwa] Service Worker 注册失败（不影响页面功能）', err && err.message);
       });
-    });
+    })();
   }
 
   window.__pwa = {
