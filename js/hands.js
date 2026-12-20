@@ -327,12 +327,30 @@
         ring: isExtended(l, 13, 14, 16),
         pinky: isExtended(l, 17, 18, 20)
       };
-      const thumbI = dist(l[4], l[5]) / scale;
       const thumbP = dist(l[4], l[17]) / scale;
       const thumbC = dist(l[4], l[9]) / scale;   // 拇指尖到中指根（掌心）：内扣时贴近掌心，张开时远离
-      const thumbExt = thumbI > .58;
-      // 「拇指内扣」：拇指尖贴近掌心，且离小指根部不远；伸不直也算内扣，用来把 4 指（暖心）和 5 指张开手掌（散开）分开
-      const thumbFolded = (thumbC < .56 && thumbP < 1.12) || !thumbExt;
+      // 拇指外展度：沿掌心法线方向（朝拇指一侧为正）。张开手掌时拇指伸到掌心外侧，
+      // 投射值为明显正数；4 指内扣时拇指横贴掌心，投射值接近 0 甚至为负
+      const ux = (l[9].x - l[0].x) / scale, uy = (l[9].y - l[0].y) / scale;
+      const ix = (l[5].x - l[0].x) / scale, iy = (l[5].y - l[0].y) / scale;
+      const tx = (l[4].x - l[0].x) / scale, ty = (l[4].y - l[0].y) / scale;
+      const thSide = (ux * iy - uy * ix) >= 0 ? 1 : -1;
+      const thumbLateral = (ux * ty - uy * tx) * thSide;
+      // 拇指尖是否落在掌心多边形（腕点 + 四指根）内：内扣横贴掌心时最直接的几何特征
+      const palmPoly = [l[0], l[5], l[9], l[13], l[17]];
+      let tipInPalm = false;
+      for (let i = 0, j = palmPoly.length - 1; i < palmPoly.length; j = i++) {
+        const a = palmPoly[i], b = palmPoly[j];
+        if (((a.y > l[4].y) !== (b.y > l[4].y)) &&
+            (l[4].x < (b.x - a.x) * (l[4].y - a.y) / (b.y - a.y) + a.x)) tipInPalm = !tipInPalm;
+      }
+      // 只有「拇指尖贴近掌心 + 横向外展很小」同时成立才算内扣（4 指）；
+      // 不再用单一食指间距阈值一刀切，五指张开时手略斜 / 离镜头近也不会被误认成 4 指
+      const thumbFolded =
+        (thumbC < .62 && thumbLateral < .24) ||
+        (thumbC < .54 && thumbP < .90) ||
+        (thumbLateral < .08 && thumbC < .72) ||
+        (tipInPalm && thumbC < .72);
       const n = (ext.index ? 1 : 0) + (ext.middle ? 1 : 0) + (ext.ring ? 1 : 0) + (ext.pinky ? 1 : 0);
       const pinchD = dist(l[4], l[8]) / scale;
       const peace = ext.index && ext.middle && !ext.ring && !ext.pinky;

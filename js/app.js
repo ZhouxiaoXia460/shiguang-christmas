@@ -148,6 +148,8 @@
   }
   const isBlobUrl = u => typeof u === 'string' && u.startsWith('blob:');
   const customCount = () => photos.filter(isBlobUrl).length;
+  // 照片还在写入本机存档时就被用户移除 / 清空：等写入完成拿到 id 后立刻补删，避免刷新后又“复活”
+  const removedPhotoUrls = new Set();
 
   function toast(msg) {
     const t = $('#toast'); if (!t) return;
@@ -223,6 +225,7 @@
 
   async function removeCustomPhoto(url, id) {
     const i = photos.indexOf(url); if (i < 0) return;
+    removedPhotoUrls.add(url);
     if (frameOpen()) closeFrame();
     photos.splice(i, 1);
     customPhotoIdByUrl.delete(url);
@@ -247,6 +250,7 @@
     if (frameOpen()) closeFrame();
     const okDb = await clearStoredPhotos();
     objectURLs.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+    photos.filter(isBlobUrl).forEach(u => removedPhotoUrls.add(u));
     objectURLs = [];
     customPhotoIdByUrl.clear();
     photos = photos.filter(u => !isBlobUrl(u));
@@ -269,14 +273,22 @@
   let frameIdx = -1, frameToken = 0, activeImg = null, frameOpenedAt = -1e9, frameClosedAt = -1e9;
   let frameCloseArmed = true, lastHandG = '', handLostAt = 0;
   // OK 开框的「松开即放下」状态：开框后必须等手离开 OK 姿态（带 160ms 防抖）才放下，避免开框瞬间就掉
-  let frameOkAutoClose = false, okHeld = false, okReleaseTimer = 0;
-  function cancelOkRelease() { if (okReleaseTimer) { clearTimeout(okReleaseTimer); okReleaseTimer = 0; } }
-  function scheduleOkRelease(delay) {
-    if (okReleaseTimer || !frameOkAutoClose || !okHeld) return;
+  let frameOkAutoClose = false, okHeld = false, okReleaseTimer = 0, okReleaseDelay = 0, okReleaseGesture = '';
+  function cancelOkRelease() { if (okReleaseTimer) { clearTimeout(okReleaseTimer); okReleaseTimer = 0; } okReleaseDelay = 0; okReleaseGesture = ''; }
+  function scheduleOkRelease(delay, gesture) {
+    if (!frameOkAutoClose || !okHeld) return;
+    delay = delay == null ? 160 : delay;
+    gesture = gesture || '';
+    // 换了一个手势就重新计时（如 ✌️ 改成 🖐），同一手势持续保持期间不重复排定时器
+    if (okReleaseTimer) {
+      if (okReleaseDelay === delay && okReleaseGesture === gesture) return;
+      clearTimeout(okReleaseTimer); okReleaseTimer = 0;
+    }
+    okReleaseDelay = delay; okReleaseGesture = gesture;
     okReleaseTimer = setTimeout(() => {
-      okReleaseTimer = 0;
+      okReleaseTimer = 0; okReleaseDelay = 0; okReleaseGesture = '';
       if (frameOpen() && frameOkAutoClose && okHeld && lastHandG !== 'ok' && lastHandG !== 'pinch') lowerFrame('👌 松开手 · 照片已放下');
-    }, delay == null ? 160 : delay);
+    }, delay);
   }
 
   function layoutFrame(img) {
@@ -397,6 +409,11 @@
   function switchFrameByHand(d) {
     if (!frameOpen()) return;
     if (photos.length <= 1) { toast('只有一张照片 · 点「+ 放入我的照片」添加更多'); return; }
+    // 用户已经用换图手势主动浏览：退出「OK 松开即自动放下」，否则换完 0.7 秒照片又会被自动收起；
+    // 之后仍可用 ✊ / 再比一次 OK 后松开 / 点空白处放下照片，也可继续用 🖐 换上一张或 ✌️ 换下一张
+    if (frameOkAutoClose || okHeld || okReleaseTimer) {
+      frameOkAutoClose = false; okHeld = false; cancelOkRelease();
+    }
     stepFrame(d);
     pulseFm(d > 0 ? 'next' : 'prev');
   }
@@ -755,8 +772,16 @@
   function bindUI() {
     $('#btnAdd').addEventListener('click', () => $('#fileInput').click());
     $('#fileInput').addEventListener('change', async e => {
-      const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('image/'));
-      if (!files.length) return;
+      const picked = Array.from(e.target.files || []);
+      // 选完立刻清空 input：存档写入需要时间，期间再次选择同一张照片也能正常触发 change
+      e.target.value = '';
+      // 部分系统拖拽 / 非标准来源的文件 MIME 为空，与 photo-drop 一致按扩展名兜底，避免「拖进去了却没反应」
+      const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif)$/i;
+      const files = picked.filter(f => (f.type && f.type.startsWith('image/')) || IMG_EXT.test(f.name || ''));
+      if (!files.length) {
+        if (picked.length) toast('请放入 JPG / PNG / WebP 图片');
+        return;
+      }
       const urls = files.map(f => URL.createObjectURL(f));
       objectURLs.push(...urls);
       photos = urls.concat(photos);
@@ -766,14 +791,17 @@
       Engine.applySettings(settings);
       syncControls(); saveSettings();
       const ids = await storePhotos(files);
-      ids.forEach((id, k) => { if (urls[k]) customPhotoIdByUrl.set(urls[k], id); });
+      ids.forEach((id, k) => {
+        const u = urls[k]; if (id == null || !u) return;
+        if (removedPhotoUrls.has(u) || !photos.includes(u)) { deleteStoredPhoto(id); return; }
+        customPhotoIdByUrl.set(u, id);
+      });
       // 存档写入完成后重绘一次列表，让每行的 ✕ 移除按钮绑定到正确的存档 id
       if (ids.length) renderThumbs();
       const kept = ids.length === files.length;
       toast(kept
         ? `已放入 ${files.length} 张回忆 · 已保存在本机`
         : `已放入 ${files.length} 张回忆${photoStoreReady ? ' · 本地空间不足，刷新后不保留' : ' · 刷新后不保留'}`);
-      e.target.value = '';
     });
 
     $('#modeNav').addEventListener('click', e => {
@@ -872,10 +900,12 @@
       if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
       // 手势指南打开时只响应 Esc，避免在弹窗里按键误改后面的场景
       const guide = $('#guideModal');
-      if (!guide.classList.contains('hidden')) {
+      if (guide && !guide.classList.contains('hidden')) {
         if (e.key === 'Escape') guide.classList.add('hidden');
         return;
       }
+      const instModal = $('#installModal');
+      if (instModal && !instModal.classList.contains('hidden')) return;
       if (e.key === 'Escape') {
         if (!document.getElementById('frameModal').classList.contains('hidden')) { closeFrame(); return; }
         if (document.body.classList.contains('panelOpen')) {
@@ -884,9 +914,11 @@
         }
         return;
       }
+      // 相框打开时只响应左右切图 / Esc / 点击，避免按键把相框背后的形态、散开状态也改了
       if (!$('#frameModal').classList.contains('hidden')) {
-        if (e.key === 'ArrowLeft') { stepFrame(-1); return; }
-        if (e.key === 'ArrowRight') { stepFrame(1); return; }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); stepFrame(-1); return; }
+        if (e.key === 'ArrowRight') { e.preventDefault(); stepFrame(1); return; }
+        return;
       }
       const k = e.key.toLowerCase();
       if (k === 'h') { document.body.classList.toggle('uiHidden'); return; }
@@ -972,7 +1004,7 @@
           if (performance.now() - handLostAt > 500) {
             lastHandG = ''; frameCloseArmed = true;
             // 手完全离开画面也算「松开 OK」：稍等片刻把照片轻轻放下（若手马上回来并仍是 OK 则取消）
-            if (frameOpen() && frameOkAutoClose && okHeld) scheduleOkRelease(110);
+            if (frameOpen() && frameOkAutoClose && okHeld) scheduleOkRelease(110, '');
           }
         }
         Engine.setHand(nx, ny, active && !frameOpen());
@@ -986,10 +1018,11 @@
         lastHandG = g || '';
         // 手离开 OK / 捏合 姿态（放下手、换成别的动作）后才重新允许用 OK/捏合 放下照片
         if (g !== 'ok' && g !== 'pinch') frameCloseArmed = true;
-        // OK 开框后：一旦离开 OK / 捏合 姿态（160ms 防抖，避免单帧抖动误关），自动把照片放下
+        // OK 开框后：离开 OK / 捏合 姿态自动把照片放下。
+        // 普通松手 160ms 即放下；✌️ 下一张 / 🖐 上一张要先等各自手势稳定触发（约 0.5–0.6s），给 0.7s 宽限
         if (frameOpen() && frameOkAutoClose && okHeld) {
           if (g === 'ok' || g === 'pinch') cancelOkRelease();
-          else scheduleOkRelease(160);
+          else scheduleOkRelease((g === 'two' || g === 'palm') ? 700 : 160, g);
         }
       },
       onDiag(d) {
