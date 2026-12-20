@@ -67,6 +67,8 @@
     let hoverIdx = -1, orbHoverK = 0, modeDimCur = 1;
     let introPlayed = false;
     let introK = 1, introT = 0, introActive = false, camLift = 0;
+    // 星河底座自转角的 CPU 侧累积量：树 / 云 / 散开时缓慢增加；花环 / 暖心平面形态时平滑归零并冻结，保证所有粒子层完全重合为同一个造型
+    let baseSpin = 0;
     const INTRO_DUR = 3.6;
     // 开场生长由着色器按 uIntro 驱动；用户提前切形态 / 散开 / 聚拢时立刻收束到完成态，避免半成品卡住
     function endIntro() {
@@ -369,21 +371,23 @@
           uSize: { value: 1 }, uFade: { value: 1 },
           uColor: { value: new THREE.Color(1, 1, 1) },
           uMotion: { value: MOTION[opt.motion || 'tree'] },
+          uSpin: { value: 0 },
           uIntroMode: { value: INTRO[opt.introMode || 'tree'] },
           uIntro: { value: 1 },
           uAdditive: { value: additive ? 1 : 0 }
         },
         vertexShader: `
           attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aAlpha;
-          uniform float uTime,uDpr,uTwinkle,uSize,uBright,uFade,uChase,uPulse,uIntro,uMotion,uIntroMode,uAdditive;
+          uniform float uTime,uDpr,uTwinkle,uSize,uBright,uFade,uChase,uPulse,uIntro,uMotion,uIntroMode,uAdditive,uSpin;
           uniform vec3 uColor;
           varying vec3 vColor; varying float vA; varying float vPx;
           vec2 rot2(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c*v.x - s*v.y, s*v.x + c*v.y); }
           void main(){
             vec3 p = position;
             if (uMotion > 1.5) {
-              // 星河底座：极慢自转 + 细碎呼吸
-              p.xz = rot2(p.xz, uTime * .014);
+              // 星河底座：极慢自转 + 细碎呼吸（转角由 CPU 侧 uSpin 统一驱动；
+              // 花环 / 暖心等平面造型时 uSpin 会回到 0 并冻结，否则底座粒子会绕 Y 轴转成与主体垂直的第二个圈）
+              p.xz = rot2(p.xz, uSpin);
               p.y += sin(uTime * .8 + aSeed * 6.0) * .025;
             } else {
               p.x += sin(uTime*.24 + aSeed*7.1)*.032;
@@ -1650,10 +1654,16 @@
       camera.lookAt(0, 1.35 + camLift * 1.02 + (1 - ie) * .2, 0);
 
       // 粒子
+      const planarMode = state.mode === 'wreath' || state.mode === 'heart';
+      if (planarMode) {
+        baseSpin += (0 - baseSpin) * Math.min(1, dt * 2.6);
+        if (baseSpin < 1e-3) baseSpin = 0;
+      } else baseSpin += dt * .014;
       const dimT = (state.mode === 'wreath' || state.mode === 'heart') ? 0.55 : 1;
       modeDimCur += (dimT - modeDimCur) * Math.min(1, dt * 2);
       systems.forEach(sys => {
         sys.mat.uniforms.uTime.value = time;
+        sys.mat.uniforms.uSpin.value = baseSpin;
         sys.mat.uniforms.uIntro.value = introK;
         if (sys.baseBright != null) sys.mat.uniforms.uBright.value = sys.baseBright * modeDimCur;
         let tfTarget = 1;
