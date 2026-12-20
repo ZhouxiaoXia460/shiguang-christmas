@@ -6,16 +6,12 @@
    ========================================================================== */
 'use strict';
 
-var CACHE_NAME = 'shiguang-christmas-pwa-v1';
+var CACHE_NAME = 'shiguang-christmas-pwa-v2';
+// 只预缓存最小同源壳（体积都很小）；图标、CDN 脚本、照片、字体等由页面加载后的 CACHE_URLS 批量缓存
 var SHELL = [
   './',
   './index.html',
-  './manifest.webmanifest',
-  './assets/icons/icon-192.png',
-  './assets/icons/icon-512.png',
-  './assets/icons/icon-maskable-512.png',
-  './assets/icons/apple-touch-icon.png',
-  './assets/icons/favicon-32.png'
+  './manifest.webmanifest'
 ];
 
 function abs(p) {
@@ -26,15 +22,32 @@ function isCacheable(url) {
   return /^https?:/i.test(url);
 }
 
+async function fetchWithTimeout(url, opts, ms) {
+  var ctrl = null, timer = 0;
+  var options = Object.assign({}, opts || {});
+  try {
+    if (typeof AbortController === 'function') {
+      ctrl = new AbortController();
+      options.signal = ctrl.signal;
+      timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms || 12000);
+    }
+  } catch (e) {}
+  try {
+    return await fetch(url, options);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 self.addEventListener('install', function (event) {
   event.waitUntil((async function () {
     var cache = await caches.open(CACHE_NAME);
     await Promise.all(SHELL.map(async function (p) {
       var url = abs(p);
       try {
-        var res = await fetch(url, { cache: 'reload' });
+        var res = await fetchWithTimeout(url, { cache: 'reload' }, 12000);
         if (res && (res.ok || res.type === 'opaque')) await cache.put(url, res);
-      } catch (e) { /* 单个资源失败不影响安装 */ }
+      } catch (e) { /* 单个资源失败 / 超时不影响安装 */ }
     }));
     await self.skipWaiting();
   })());
@@ -110,6 +123,45 @@ self.addEventListener('fetch', function (event) {
 });
 
 /* ---------- 页面加载完成后把它实际用到的资源（含 jsDelivr 资源）写入缓存 ---------- */
+var inflightCaching = {};
+
+async function cacheOne(cache, url) {
+  try {
+    if (await cache.match(url)) return;
+    if (inflightCaching[url]) return;
+    inflightCaching[url] = true;
+    try {
+      var res = null;
+      try {
+        res = await fetchWithTimeout(url, { mode: 'cors', credentials: 'omit' }, 20000);
+      } catch (e1) {
+        try {
+          res = await fetchWithTimeout(url, { mode: 'no-cors', credentials: 'omit' }, 20000);
+        } catch (e2) { res = null; }
+      }
+      if (res && (res.ok || res.type === 'opaque')) await cache.put(url, res);
+    } finally {
+      delete inflightCaching[url];
+    }
+  } catch (e) { /* 忽略单个失败 */ }
+}
+
+async function cacheUrlsParallel(urls) {
+  var cache = await caches.open(CACHE_NAME);
+  var queue = urls.slice();
+  var workers = [];
+  // 并发 6 路（jsDelivr 支持 HTTP/2，几十个脚本 / 照片 / 字体通常几秒内缓存完）
+  for (var i = 0; i < 6; i++) {
+    workers.push((async function () {
+      while (queue.length) {
+        var next = queue.shift();
+        if (next) await cacheOne(cache, next);
+      }
+    })());
+  }
+  await Promise.all(workers);
+}
+
 self.addEventListener('message', function (event) {
   var data = event.data || {};
   if (data.type === 'SKIP_WAITING') {
@@ -118,22 +170,9 @@ self.addEventListener('message', function (event) {
   }
   if (data.type === 'CACHE_URLS' && Array.isArray(data.urls)) {
     event.waitUntil((async function () {
-      var cache = await caches.open(CACHE_NAME);
       var urls = data.urls.filter(function (u) { return typeof u === 'string' && isCacheable(u); });
       var uniq = Array.from(new Set(urls)).slice(0, 120);
-      for (var i = 0; i < uniq.length; i++) {
-        var url = uniq[i];
-        try {
-          if (await cache.match(url)) continue;
-          var res = null;
-          try {
-            res = await fetch(url, { mode: 'cors', credentials: 'omit' });
-          } catch (e1) {
-            try { res = await fetch(url, { mode: 'no-cors', credentials: 'omit' }); } catch (e2) { res = null; }
-          }
-          if (res && (res.ok || res.type === 'opaque')) await cache.put(url, res);
-        } catch (e) { /* 忽略单个失败 */ }
-      }
+      await cacheUrlsParallel(uniq);
     })());
   }
 });

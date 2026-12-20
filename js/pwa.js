@@ -227,13 +227,13 @@
     window.addEventListener('load', function () {
       var swUrl = new URL('sw.js', location.href).href;
       navigator.serviceWorker.register(swUrl).then(function (reg) {
-        // 稍等页面把字体 / 照片 / 模型都加载出来，再让 SW 缓存实际用到的资源
-        setTimeout(function () {
-          navigator.serviceWorker.ready.then(function (readyReg) {
-            cacheLoadedResources(readyReg);
-          }).catch(function () {});
-        }, 2600);
         if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        // SW 激活后分三次上报页面实际加载到的资源：初始资源 → 开场字体 / 照片 → 手势模型（若自动开启）
+        navigator.serviceWorker.ready.then(function (readyReg) {
+          [600, 5200, 15000].forEach(function (ms) {
+            setTimeout(function () { cacheLoadedResources(readyReg); }, ms);
+          });
+        }).catch(function () {});
       }).catch(function (err) {
         console.warn('[pwa] Service Worker 注册失败（不影响页面功能）', err && err.message);
       });
