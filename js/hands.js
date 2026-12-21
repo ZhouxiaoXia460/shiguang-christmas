@@ -5,6 +5,7 @@
   const HandTracker = (function () {
     const S = {
       active: false, status: 'idle', gesture: '', latency: 0, err: '', errCode: '', delegate: '',
+      modelState: 'idle', modelProgress: 0, modelError: '',
       cursor: { x: 0, y: 0, v: false }
     };
 
@@ -44,6 +45,7 @@
       resizeOverlay();
       if (!resizeBound) { resizeBound = true; window.addEventListener('resize', resizeOverlay); }
       if (cbs.onStatus) cbs.onStatus(S.status, S);   // 同步「开启手势 / 点击开启摄像头」初始界面状态
+      if (cbs.onModelState) cbs.onModelState(S.modelState, S);
     }
 
     function resizeOverlay() {
@@ -61,39 +63,169 @@
     // 用文档基准 URL 解析 libs 路径：根路径（127.0.0.1:8777）与子路径静态托管（如 /app/xxx/）都能正确加载
     function libUrl(rel) { return new URL(rel, document.baseURI).href; }
 
+    let lastModelPercentSent = -1;
+    function emitModelState() {
+      if (!cbs.onModelState) return;
+      try { cbs.onModelState(S.modelState, S); } catch (e) {}
+    }
+    function setModelState(state, progress) {
+      S.modelState = state;
+      if (progress != null) S.modelProgress = Math.max(0, Math.min(100, Math.round(progress)));
+      if (state === 'ready') S.modelProgress = 100;
+      if (state === 'idle') S.modelProgress = 0;
+      lastModelPercentSent = S.modelProgress;
+      emitModelState();
+    }
+    function reportModelProgress(p) {
+      p = Math.max(0, Math.min(88, Math.round(p)));
+      if (p <= S.modelProgress || p === lastModelPercentSent) return;
+      S.modelProgress = p; lastModelPercentSent = p;
+      emitModelState();
+    }
+
+    // 与 vision_bundle 内部 isSimdSupported 使用同一段探针字节，提前判断该下载哪一份 wasm，才能和模型并行下载
+    function simdSupported() {
+      try {
+        return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+      } catch (e) { return false; }
+    }
+
+    // 流式下载并上报进度；带超时（超时抛 ModelTimeoutError，避免被 classifyError 误判成摄像头被占用）
+    function fetchBinary(url, onProgress, timeoutMs, fallbackTotal) {
+      return new Promise((resolve, reject) => {
+        let settled = false, timer = 0, ctrl = null;
+        const fin = (fn, v) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); fn(v); };
+        try { ctrl = new AbortController(); } catch (e) {}
+        timer = setTimeout(() => {
+          try { if (ctrl) ctrl.abort(); } catch (e) {}
+          const e = new Error('手势模型加载超时，请检查网络后重试'); e.name = 'ModelTimeoutError';
+          fin(reject, e);
+        }, timeoutMs || 45000);
+        try {
+          fetch(url, ctrl ? { signal: ctrl.signal } : undefined).then(res => {
+            if (!res.ok) throw new Error('手势模型下载失败（HTTP ' + res.status + '）');
+            const hdr = +(res.headers.get('content-length') || 0);
+            const total = hdr > 0 ? hdr : (fallbackTotal || 0);
+            if (!res.body || !res.body.getReader) return res.arrayBuffer();
+            const reader = res.body.getReader();
+            const chunks = []; let got = 0;
+            const pump = () => reader.read().then(({ done, value }) => {
+              if (done) {
+                const out = new Uint8Array(got); let off = 0;
+                for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], off); off += chunks[i].length; }
+                return out.buffer;
+              }
+              chunks.push(value); got += value.length;
+              if (onProgress) onProgress(total > 0 ? Math.min(1, got / total) : 0);
+              return pump();
+            });
+            return pump();
+          }).then(buf => fin(resolve, buf), err => {
+            if (err && err.name === 'AbortError') {
+              const e = new Error('手势模型加载超时，请检查网络后重试'); e.name = 'ModelTimeoutError';
+              return fin(reject, e);
+            }
+            fin(reject, err);
+          });
+        } catch (e) { fin(reject, e); }
+      });
+    }
+
+    function withTimeout(promise, ms, msg) {
+      let timer = 0;
+      return Promise.race([
+        promise.finally(() => clearTimeout(timer)),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const e = new Error(msg); e.name = 'ModelTimeoutError'; reject(e);
+          }, ms);
+        })
+      ]);
+    }
+
     async function loadModel() {
-      if (landmarker) return;
-      // 摄像头加载途中切换设备等场景可能并发调用：共用同一个加载过程，避免重复创建 MediaPipe 实例
+      if (landmarker) {
+        if (S.modelState !== 'ready') setModelState('ready', 100);
+        return;
+      }
+      // 摄像头加载途中切换设备 / 预热与点击开启并发：共用同一个加载过程，避免重复下载和创建 MediaPipe 实例
       if (loadModel._p) return loadModel._p;
       const p = (async () => {
-        stage('loading');
-        // 首次加载失败后重试时给模块 URL 加时间戳，绕过浏览器对失败动态 import 的缓存
-        const bust = modelAttempts++ > 0 ? ('?retry=' + Date.now()) : '';
-        const vision = await import(libUrl('libs/vision_bundle.mjs') + bust);
+        S.modelError = '';
+        setModelState('loading', 0);
+        // 首次加载失败后重试时给所有 URL 加时间戳，绕过浏览器对失败请求 / 动态 import 的缓存
+        const attempt = modelAttempts++;
+        const bust = attempt > 0 ? ('?retry=' + Date.now() + '-' + attempt) : '';
+        const simd = simdSupported();
+        const wasmName = 'vision_wasm_' + (simd ? 'internal' : 'nosimd_internal');
+        let modelFrac = 0, wasmFrac = 0;
+        const report = () => reportModelProgress(modelFrac * 44 + wasmFrac * 44);
+
+        // 三路并行：模块脚本、7.8MB 模型、约 9.4MB wasm 二进制同时下载；
+        // 之前是「先下 wasm → 再下模型」串行，弱网下耗时接近两倍。
+        const visionPromise = import(libUrl('libs/vision_bundle.mjs') + bust);
+        const modelPromise = fetchBinary(libUrl('libs/hand_landmarker.task') + bust,
+          f => { modelFrac = f; report(); }, 45000, 7819105);
+        const wasmPromise = fetchBinary(libUrl('libs/wasm/' + wasmName + '.wasm') + bust,
+          f => { wasmFrac = f; report(); }, 45000, simd ? 9423986 : 9294247)
+          // wasm 预取失败（如老浏览器 / 代理拦截）不致命：退回让 MediaPipe 自己加载
+          .catch(e => { if (e && e.name === 'ModelTimeoutError') throw e; return null; });
+
+        const [vision, modelBuf, wasmBuf] = await Promise.all([visionPromise, modelPromise, wasmPromise]);
         const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
-        const base = { modelAssetPath: libUrl('libs/hand_landmarker.task') };
+        reportModelProgress(88);
+
+        const modelBytes = new Uint8Array(modelBuf);
         // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
         const order = ['CPU', 'GPU'];
-        let lastErr = null;
+        let lastErr = null, wasmForCreate = wasmBuf;
         for (const delegate of order) {
           try {
-            landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
-              baseOptions: { ...base, delegate },
+            // MediaPipe 的 wasm loader 支持 Module.wasmBinary：把已经并行下载好的 wasm 直接交给它，省掉二次网络请求
+            if (wasmForCreate) {
+              try { window.Module = { wasmBinary: wasmForCreate }; } catch (e) {}
+            }
+            const inst = await withTimeout(vision.HandLandmarker.createFromOptions(fileset, {
+              baseOptions: { modelAssetBuffer: modelBytes, delegate },
               runningMode: 'VIDEO', numHands: 1,
               // 阈值放低：暗光 / 手离得稍远时更不容易丢帧
               minHandDetectionConfidence: .30,
               minHandPresenceConfidence: .30,
               minTrackingConfidence: .35
-            });
-            S.delegate = delegate; lastErr = null; break;
-          } catch (e) { lastErr = e; }
+            }), 40000, '手势引擎初始化超时，请检查网络后重试');
+            if (landmarker) { try { if (inst.close) inst.close(); } catch (e) {} break; }
+            landmarker = inst;
+            S.delegate = delegate; lastErr = null; wasmForCreate = null;
+            break;
+          } catch (e) {
+            lastErr = e; wasmForCreate = null;
+            try { if (window.Module && window.Module.wasmBinary) window.Module = undefined; } catch (e2) {}
+          }
         }
-        if (lastErr) throw lastErr;
+        try { if (window.Module) window.Module = undefined; } catch (e) {}
+        if (!landmarker) throw lastErr || new Error('手势模型初始化失败');
+        S.modelError = '';
+        setModelState('ready', 100);
       })();
       loadModel._p = p;
       // 只清理「自己」这份缓存：超时后重试已换上新加载过程时，旧加载失败不能把新的缓存清掉
-      p.catch(() => { if (loadModel._p === p) loadModel._p = null; });
+      p.catch(e => {
+        if (loadModel._p === p) loadModel._p = null;
+        if (!landmarker) {
+          S.modelError = e && e.message ? e.message : String(e);
+          setModelState('error');
+        }
+      });
       return p;
+    }
+
+    // 进入树界面后在后台静默预热：不改变摄像头状态 S.status，只更新模型状态；失败也不抛到控制台
+    function preload() {
+      if (landmarker) {
+        if (S.modelState !== 'ready') setModelState('ready', 100);
+        return Promise.resolve(true);
+      }
+      return loadModel().then(() => true, () => false);
     }
 
     let starting = false, startGen = 0;
@@ -169,6 +301,8 @@
         // 摄像头被拔掉 / 休眠 / 被系统收回时，自动回到未开启状态，避免一直显示「已开启」却识别不到
         const vt = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
         if (vt) vt.addEventListener('ended', () => { if (S.active) stop(); });
+        // 状态从「开启摄像头」切到「加载模型」放在真正要等模型的这一刻：后台预热时不会污染摄像头状态
+        stage('loading');
         let modelTimer = 0;
         const modelPromise = loadModel();
         try {
@@ -542,11 +676,12 @@
     }
 
     return {
-      init, start, stop, S, _recognise: recognise,
+      init, start, stop, preload, loadModel, S, _recognise: recognise,
       get active() { return S.active; },
       get starting() { return starting; },
       get latency() { return S.latency; },
       get gesture() { return S.gesture; },
+      get modelReady() { return !!landmarker; },
       async devices() {
         try {
           const list = await navigator.mediaDevices.enumerateDevices();

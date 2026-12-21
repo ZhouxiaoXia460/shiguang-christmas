@@ -6,7 +6,7 @@
    ========================================================================== */
 'use strict';
 
-var CACHE_NAME = 'shiguang-christmas-pwa-v3';
+var CACHE_NAME = 'shiguang-christmas-pwa-v4';
 // 只预缓存最小同源壳（体积都很小）；图标、CDN 脚本、照片、字体等由页面加载后的 CACHE_URLS 批量缓存
 var SHELL = [
   './',
@@ -56,6 +56,8 @@ self.addEventListener('install', function (event) {
 self.addEventListener('activate', function (event) {
   event.waitUntil((async function () {
     var keys = await caches.keys();
+    // 是否是从旧版本升级（而不是首次安装）：升级时旧页面可能还停留在旧缓存版本
+    var hadOld = keys.some(function (k) { return k.indexOf('shiguang-christmas-') === 0 && k !== CACHE_NAME; });
     await Promise.all(keys.map(function (k) {
       if (k.indexOf('shiguang-christmas-') === 0 && k !== CACHE_NAME) return caches.delete(k);
     }));
@@ -63,6 +65,19 @@ self.addEventListener('activate', function (event) {
       try { await self.registration.navigationPreload.disable(); } catch (e) {}
     }
     await self.clients.claim();
+    // 旧版升级后：主动让还开着的旧页面重新导航一次，立刻加载新 index.html 与新资源，
+    // 避免手机 PWA 一直停留在旧缓存（旧相框裁剪 / 旧手势逻辑）。首次安装没有旧缓存，不会额外刷新。
+    if (hadOld) {
+      try {
+        var wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (var i = 0; i < wins.length; i++) {
+          try {
+            var nav = wins[i].navigate(wins[i].url);
+            if (nav && nav.catch) nav.catch(function () {});
+          } catch (e) {}
+        }
+      } catch (e) {}
+    }
   })());
 });
 
@@ -70,7 +85,8 @@ self.addEventListener('activate', function (event) {
 async function handleNavigate(request) {
   var cache = await caches.open(CACHE_NAME);
   try {
-    var fresh = await fetch(request);
+    // 页面导航绕过浏览器 HTTP 缓存：部署新版本后，手机 PWA 一联网就能拿到新的 index.html，而不是旧缓存里的旧版页面
+    var fresh = await fetch(request, { cache: 'no-store' });
     if (fresh && fresh.ok) {
       try { await cache.put(abs('./index.html'), fresh.clone()); } catch (e) {}
       try { await cache.put(abs('./'), fresh.clone()); } catch (e) {}

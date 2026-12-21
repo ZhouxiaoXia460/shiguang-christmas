@@ -107,6 +107,8 @@
       try {
         const req = db.transaction(PHOTO_STORE, 'readonly').objectStore(PHOTO_STORE).getAll();
         req.onsuccess = () => {
+          // 8 秒超时已返回空列表时，晚到的结果不能再创建 objectURL（否则这些 blob URL 永远不会被释放）
+          if (done) return;
           const rows = (req.result || []).filter(r => r && r.blob).sort((a, b) => b.id - a.id);
           fin(rows.map(r => ({ id: r.id, url: URL.createObjectURL(r.blob) })));
         };
@@ -247,13 +249,20 @@
 
   async function clearCustomPhotos() {
     if (!customCount()) return;
+    // 先快照要清理的这一批照片：等待清空存档期间用户可能又放进新照片，不能把新照片一起误删 / 误 revoke
+    const targetUrls = photos.filter(isBlobUrl);
+    const targetSet = new Set(targetUrls);
+    if (!targetUrls.length) return;
     if (frameOpen()) closeFrame();
     const okDb = await clearStoredPhotos();
-    objectURLs.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
-    photos.filter(isBlobUrl).forEach(u => removedPhotoUrls.add(u));
-    objectURLs = [];
-    customPhotoIdByUrl.clear();
-    photos = photos.filter(u => !isBlobUrl(u));
+    targetUrls.forEach(u => {
+      if (removedPhotoUrls.has(u)) return;
+      removedPhotoUrls.add(u);
+      customPhotoIdByUrl.delete(u);
+      try { URL.revokeObjectURL(u); } catch (e) {}
+    });
+    objectURLs = objectURLs.filter(u => !targetSet.has(u));
+    photos = photos.filter(u => !targetSet.has(u));
     settings.orbs = Math.min(settings.orbs, photos.length, MAX_ORBS);
     renderThumbs(); updateMeta();
     await Engine.setPhotos(photos);
@@ -838,9 +847,12 @@
       // 存档写入完成后重绘一次列表，让每行的 ✕ 移除按钮绑定到正确的存档 id
       if (ids.length) renderThumbs();
       const kept = ids.length === files.length;
-      toast(kept
-        ? `已放入 ${files.length} 张回忆 · 已保存在本机`
-        : `已放入 ${files.length} 张回忆${photoStoreReady ? ' · 本地空间不足，刷新后不保留' : ' · 刷新后不保留'}`);
+      // 写入存档期间用户把刚加入的某张照片又删掉了：删除提示优先，不要被“已放入 N 张”覆盖
+      if (!urls.some(u => removedPhotoUrls.has(u))) {
+        toast(kept
+          ? `已放入 ${files.length} 张回忆 · 已保存在本机`
+          : `已放入 ${files.length} 张回忆${photoStoreReady ? ' · 本地空间不足，刷新后不保留' : ' · 刷新后不保留'}`);
+      }
     });
 
     $('#modeNav').addEventListener('click', e => {
@@ -933,9 +945,9 @@
     $('#photoListToggle').classList.toggle('open');
   });
     document.addEventListener('keydown', e => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       if (document.body.classList.contains('intro-pending')) return;
-      if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT')) return;
       // 手势指南打开时只响应 Esc，避免在弹窗里按键误改后面的场景
       const guide = $('#guideModal');
       if (guide && !guide.classList.contains('hidden')) {
@@ -989,6 +1001,41 @@
     setTimeout(() => el.classList.remove('hot'), 900);
   }
 
+  function camBarHTML(p) {
+    p = Math.max(0, Math.min(100, Math.round(p || 0)));
+    return '<i class="camBar"><b style="width:' + p + '%"></b></i>';
+  }
+  const CAM_SUB = 'font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7';
+  function camIdleHTML() {
+    if (isWeChat()) {
+      return '点击开启摄像头<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.4px;line-height:1.5">微信内可能无法调用摄像头<br>建议点右上角 ··· 在浏览器打开</span>';
+    }
+    const hs = window.HandTracker && HandTracker.S;
+    const ms = hs && hs.modelState;
+    const p = hs ? Math.max(0, Math.min(100, Math.round(hs.modelProgress || 0))) : 0;
+    if (ms === 'loading') {
+      const initing = p >= 88;
+      const label = initing ? '手势引擎初始化中…' : (p > 1 ? '手势模型预热中 ' + p + '%…' : '手势模型预热中…');
+      return label +
+        '<br><span style="' + CAM_SUB + '">' + (initing ? '下载完成 · 马上就好 · 点击也能开启' : '后台加载 · 点击也能立即开启 · 首次约 18 MB') + '</span>' + camBarHTML(initing ? 96 : p);
+    }
+    if (ms === 'ready') {
+      return '手势模型已就绪 · 点击开启<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">点击即用 · 无需等待模型加载</span>';
+    }
+    if (ms === 'error') {
+      return '点击开启摄像头<br><span style="' + CAM_SUB + '">后台预热未完成 · 点击开启时自动重试</span>';
+    }
+    return '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">手势操控 · 仅本机处理</span>';
+  }
+  function camLoadingHTML() {
+    const hs = window.HandTracker && HandTracker.S;
+    const ms = hs && hs.modelState;
+    const p = hs ? Math.max(0, Math.min(100, Math.round(hs.modelProgress || 0))) : 0;
+    if (ms === 'ready') return '正在启动手势…<br><span style="' + CAM_SUB + '">手势模型已就绪，正在准备识别</span>' + camBarHTML(100);
+    const initing = p >= 88;
+    return '正在加载手势模型…<br><span style="' + CAM_SUB + '">' + (initing ? '正在初始化手势引擎 · 马上就好' : (p > 1 ? '已完成 ' + p + '% · ' : '') + '首次约 18 MB，加载完成后即可识别手势') + '</span>' + camBarHTML(initing ? 96 : p);
+  }
+
   function handCallbacks() {
     return {
       onStatus(st) {
@@ -1004,7 +1051,7 @@
         }
         if (st === 'loading') {
           off.style.display = 'flex';
-          off.innerHTML = '正在加载手势模型…<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">首次约 16 MB，加载完成后即可识别手势</span>';
+          off.innerHTML = camLoadingHTML();
           $('#btnHand').textContent = '加载中…';
         }
         if (st !== 'running') {
@@ -1015,11 +1062,7 @@
         if (st === 'running') { off.style.display = 'none'; handStarted = true; $('#btnHand').textContent = '停止手势'; }
         if (st === 'idle') {
           off.style.display = 'flex';
-          if (isWeChat()) {
-            off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.4px;line-height:1.5">微信内可能无法调用摄像头<br>建议点右上角 ··· 在浏览器打开</span>';
-          } else {
-            off.innerHTML = '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">手势操控 · 仅本机处理</span>';
-          }
+          off.innerHTML = camIdleHTML();
           handStarted = false; $('#btnHand').textContent = isWeChat() ? '浏览器打开' : '开启手势';
         }
         if (st === 'error') {
@@ -1030,7 +1073,7 @@
             notfound: '没有检测到摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">连接摄像头后点击这里重试<br>没有摄像头也可以用鼠标拖拽 / 点击画面</span>',
             busy: '摄像头被其他程序占用了<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">关闭微信视频 / 会议 / 相机等程序<br>再点这里重试</span>',
             constraint: '摄像头不支持的参数<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.6px">点右上角「设置」→ 设备与性能<br>换一个摄像头再试</span>',
-            model: '手势模型加载失败<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">请检查网络后点击这里重试<br>首次加载约 16 MB，建议连接 Wi-Fi</span>',
+            model: '手势模型加载失败<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">请检查网络后点击这里重试<br>首次加载约 18 MB，建议连接 Wi-Fi</span>',
             unknown: '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>'
           }[code] || '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>';
           off.style.display = 'flex';
@@ -1038,13 +1081,21 @@
           handStarted = false; $('#btnHand').textContent = isWeChat() ? '浏览器打开' : '开启手势';
         }
       },
+      onModelState() {
+        const hs = window.HandTracker && HandTracker.S;
+        if (!hs) return;
+        const off = $('#camOff');
+        if (!off) return;
+        if (hs.status === 'idle') { off.style.display = 'flex'; off.innerHTML = camIdleHTML(); }
+        else if (hs.status === 'loading') { off.style.display = 'flex'; off.innerHTML = camLoadingHTML(); }
+      },
       onError() {},
       onCursor(nx, ny, active) {
         if (active) handLostAt = 0;
         else {
-          // 手长时间离开画面（>0.5s，含 320ms 的丢手判定）才算"松开手"：短暂追踪抖动不会把还没松手的 OK 变成"再比一次"
+          // hand tracker 已经先等 320ms 才判定丢手；这里再等 240ms（合计约 0.56s）就算「松开手」：短暂追踪抖动不会把还没松手的 OK 变成"再比一次"，手放下后又能较快收起照片
           if (!handLostAt) handLostAt = performance.now();
-          if (performance.now() - handLostAt > 500) {
+          if (performance.now() - handLostAt > 240) {
             lastHandG = ''; frameCloseArmed = true;
             // 手完全离开画面也算「松开 OK」：稍等片刻把照片轻轻放下（若手马上回来并仍是 OK 则取消）
             if (frameOpen() && frameOkAutoClose && okHeld) scheduleOkRelease(110, '');
@@ -1088,7 +1139,12 @@
       },
       onLatency(ms) { $('#stLat').textContent = Math.round(ms) + 'ms'; },
       onPalm() {
-        if (frameOpen()) { switchFrameByHand(-1); return; }
+        if (frameOpen()) {
+          // OK 取图后松开手，手自然张开就是「放下照片」；不能把这一下当成「🖐 换上一张」，
+          // 否则会取消自动放下并跳到上一张，用户看到的就是“松开 OK 后照片不收起”
+          if (frameOkAutoClose) { lowerFrame('👌 松开手 · 照片已放下'); return; }
+          switchFrameByHand(-1); return;
+        }
         // 刚放下照片（尤其是 OK 松开手自然张开手掌）后的 0.9 秒内不立刻把树炸开，避免"一松手照片掉了、树也跟着散了"
         if (performance.now() - frameClosedAt < 900) return;
         // 星光云形态下张开手掌不再"散开"：此时手掌用于旋转星云，避免和旋转操作打架
@@ -1219,6 +1275,23 @@
         if (!HandTracker.active && !HandTracker.starting) toggleHands();
       }, 1450);
     };
+    // 进入圣诞树界面后后台预热手势模型：等开场文字/揭幕动画结束再开始，避免和开场动画抢 CPU；
+    // 预热只下载并初始化模型，不会申请摄像头权限（手机端仍由用户点击触发摄像头）
+    let preloadStarted = false;
+    const preloadHandModel = () => {
+      if (preloadStarted) return;
+      preloadStarted = true;
+      // 自动化测试的 fast 模式不触发预热，避免真实模型下载 / 编译影响回归测试时序
+      if (/[?&](fast|skipintro)=1/.test(location.search)) return;
+      if (isWeChat() || location.protocol === 'file:') return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+      if (!window.HandTracker || !HandTracker.preload) return;
+      try { HandTracker.preload(); } catch (e) {}
+    };
+    const afterIntroOpening = () => {
+      preloadHandModel();
+      maybeAutoStartHands();
+    };
     const revealFallback = () => {
       document.body.classList.remove('intro-pending');
       document.body.classList.add('ui-reveal', 'intro-done');
@@ -1239,15 +1312,15 @@
       setTimeout(() => {
         try {
           if (window.IntroOpening && window.IntroOpening.start) {
-            window.IntroOpening.start({ onDone: maybeAutoStartHands });
+            window.IntroOpening.start({ onDone: afterIntroOpening });
           } else {
             revealFallback();
-            maybeAutoStartHands();
+            afterIntroOpening();
           }
         } catch (err) {
           console.error(err);
           revealFallback();
-          maybeAutoStartHands();
+          afterIntroOpening();
         }
       }, 220);
     };
@@ -1321,6 +1394,10 @@
     getFrameIdx: () => frameIdx, getPhotos: () => photos,
     getCloseArmed: () => frameCloseArmed,
     getOkAutoClose: () => frameOkAutoClose,
+    getHandModel: () => {
+      const hs = window.HandTracker && HandTracker.S;
+      return hs ? { state: hs.modelState, progress: hs.modelProgress, error: hs.modelError, ready: !!(window.HandTracker.modelReady) } : null;
+    },
     getMeteor: () => (meteor ? { phase: meteor.phase, src: meteor.src, dst: meteor.dst } : null),
     cancelMeteor,
     setShapeByCount,

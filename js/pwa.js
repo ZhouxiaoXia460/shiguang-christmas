@@ -227,7 +227,27 @@
     // pwa.js 是 defer 脚本：DOM 已解析完即可注册，不必等 load（图片 / 字体加载慢时 load 可能延迟很久）
     (function registerSW() {
       var swUrl = new URL('sw.js', location.href).href;
-      navigator.serviceWorker.register(swUrl).then(function (reg) {
+      // 已经装过旧版 PWA 的手机：新版 Service Worker 接管后自动刷新一次，立刻切到新代码，
+      // 避免旧缓存（旧相框裁剪样式 / 旧手势逻辑）继续显示；首次安装（此前没有 controller）不刷新。
+      var hadController = !!navigator.serviceWorker.controller;
+      var reloading = false;
+      try {
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!hadController) { hadController = true; return; }
+          if (reloading) return;
+          reloading = true;
+          try { location.reload(); } catch (e) {}
+        });
+      } catch (e) {}
+      navigator.serviceWorker.register(swUrl, { updateViaCache: 'none' }).then(function (reg) {
+        function checkUpdate() {
+          if (document.visibilityState === 'hidden') return;
+          try { var up = reg.update(); if (up && up.catch) up.catch(function () {}); } catch (e) {}
+        }
+        // 手机 PWA 常驻后台很久：每次回到前台 / 从 bfcache 恢复都主动检查一次更新；页面长时间打开也定期检查
+        document.addEventListener('visibilitychange', checkUpdate);
+        window.addEventListener('pageshow', function (e) { if (e.persisted) checkUpdate(); });
+        setInterval(checkUpdate, 10 * 60 * 1000);
         if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         // SW 激活后分多次上报页面实际加载到的资源：初始资源 → 开场字体 → 渐进加载的照片 → 手势模型
         navigator.serviceWorker.ready.then(function (readyReg) {
