@@ -72,6 +72,9 @@
 let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移让出顶部祝福文字，文字淡出时平滑归位
     // 星河底座自转角的 CPU 侧累积量：树 / 云 / 散开时缓慢增加；花环 / 暖心平面形态时平滑归零并冻结，保证所有粒子层完全重合为同一个造型
     let baseSpin = 0;
+    // 形态切换进度：星形 / 挂饰 / 地面光池 / 花环蝴蝶结等装饰等粒子主体基本成形后再出现，
+    // 避免切换途中蝴蝶结浮在还没散开的树上、金星和挂饰凭空悬在星光云里
+    let morphOn = false, morphClock = 0, morphDur = 1, decorSettled = true;
     const INTRO_DUR = 3.6;
     // 开场生长由着色器按 uIntro 驱动；用户提前切形态 / 散开 / 聚拢时立刻收束到完成态，避免半成品卡住
     function endIntro() {
@@ -219,7 +222,11 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
       if (!iw || !ih) return null;
       const sc = Math.max((r * 2) / iw, (r * 2) / ih);
-      g.drawImage(img, cx - iw * sc / 2, cy - ih * sc / 2, iw * sc, ih * sc);
+      const dw = iw * sc, dh = ih * sc;
+      // 圆形星球必须裁成方形：横图左右居中裁；竖图把取景重心略上移（约 36% 处），避免人像头部被裁掉 / 偏离中心
+      const dx = dw > r * 2 + .5 ? cx - r - (dw - r * 2) * .5 : cx - dw / 2;
+      const dy = dh > r * 2 + .5 ? cy - r - (dh - r * 2) * .36 : cy - dh / 2;
+      g.drawImage(img, dx, dy, dw, dh);
       // 暖色氛围 + 玻璃高光（克制，保持照片本色）
       let ov = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
       ov.addColorStop(0, 'rgba(255,206,130,.06)');
@@ -886,6 +893,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     function startMorph(key, dur) {
       endIntro();
       state.exploded = false;
+      morphOn = true; morphClock = 0; morphDur = dur || 2.1;
       // 形态切换时退出上一段手掌旋转：云模式或仍张开手掌时下一帧以当前朝向重新取基准；否则俯仰角平滑回正
       state.hand.rotOn = false;
       spinner.rotX = 0;   // 回到聚拢形态时，俯仰角平滑回正
@@ -1301,6 +1309,8 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       orbGroup = new THREE.Group(); world.add(orbGroup);
       orbs = [];
       const n = photoURLs.length;
+      // 花环 / 暖心聚拢状态下重建照片星球时直接从隐藏态开始，避免照片在粒子造型里闪一下再缩没
+      const orbHidden = (state.mode === 'wreath' || state.mode === 'heart') && !state.exploded;
       for (let i = 0; i < n; i++) {
         const holder = new THREE.Group();
         const ownTex = orbTextures[i] || null;
@@ -1332,8 +1342,17 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
           a0, r: rand(3.42, 4.68), y: BASE_Y + .9 + u * (H - 2.9), phase: rand(0, 6.28),
           wangle: (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2,
           hp: (i / Math.max(1, n)) * Math.PI * 2, hseed: rand(0, 6.28),
-          vel: new THREE.Vector3(), spin: rand(.2, .6), morph: null, scale: baseScale, hoverK: 0, popped: false, scK: 1, flare: 0,
+          vel: new THREE.Vector3(), spin: rand(.2, .6), morph: null, scale: baseScale, hoverK: 0, popped: false, scK: orbHidden ? 0 : 1, flare: 0,
           photoFade: ownTex ? 1 : 0, photoReady: !!ownTex
+        });
+      }
+      // 散开状态下增删照片：新照片直接散布到星云球壳里，而不是全叠在画面中心
+      if (state.exploded) {
+        orbs.forEach(o => {
+          const p = new THREE.Vector3(rand(-12, 12), 1.6 + rand(-3.5, 8.5), rand(-9, 6));
+          o.group.position.copy(p);
+          const d = p.length() || 1;
+          o.vel.set(p.x / d, p.y / d + .4, p.z / d).multiplyScalar(rand(2.5, 5));
         });
       }
       // 开场：照片从星尘中汇聚
@@ -1427,6 +1446,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
 
     function explode() {
       endIntro();
+      morphOn = false;
       state.exploded = true;
       // 手势接管旋转时，从当前朝向开始计算，避免跳变
       if (state.hand.active) {
@@ -1454,6 +1474,8 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     }
 
     function gather() {
+      // 本来就没有散开时不做「原地重聚」：否则会白白进入一段 2.5s 的聚拢动画，装饰（星星 / 蝴蝶结）短暂消失
+      if (!state.exploded) return;
       startMorph(state.mode, 2.5);
       state.exploded = false;
     }
@@ -1466,13 +1488,16 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
 
     /* ---------- 设置 ---------- */
     function setDecorVisibility(mode) {
-      const tree = mode === 'tree' && !state.exploded;
+      // 粒子主体基本聚拢（缓动约完成 84%）后再亮出装饰，避免切换中途出现「悬空装饰」
+      const settled = !morphOn || morphClock >= morphDur * .68;
+      decorSettled = settled;
+      const tree = mode === 'tree' && !state.exploded && settled;
       if (shadowMesh) shadowMesh.visible = settings.shadow && tree;
       if (starGroup) starGroup.visible = tree;
       if (ringGroup) ringGroup.visible = false;
       if (icePoints) icePoints.visible = settings.ice && tree;
-      if (ornamentGroup) ornamentGroup.visible = settings.ornament && mode === 'tree';
-      if (wreathGroup) wreathGroup.visible = mode === 'wreath';
+      if (ornamentGroup) ornamentGroup.visible = settings.ornament && mode === 'tree' && settled;
+      if (wreathGroup) wreathGroup.visible = mode === 'wreath' && !state.exploded && settled;
     }
 
     function applyCounts() {
@@ -1650,6 +1675,11 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       }
       const floorIntro = introK >= 1 ? 1 : smoothstepJS(0, .36, introK);
       const starIntro = introK >= 1 ? 1 : smoothstepJS(.70, .92, introK);
+      if (morphOn) {
+        morphClock += dt;
+        if (morphClock >= morphDur) morphOn = false;
+        if (!decorSettled && (!morphOn || morphClock >= morphDur * .68)) setDecorVisibility(state.mode);
+      }
 
       // 旋转（参照 526★ main.js：星光散开 / 星光云时手掌位置驱动旋转；圣诞树 / 花环 / 暖心时张开手掌并移动同样可旋转；
       // 其余时间缓慢自转，鼠标拖动可叠加惯性）
@@ -1761,7 +1791,8 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       }
 
       // 照片星球
-      const hidePhoto = state.mode === 'wreath' || state.mode === 'heart';
+      // 花环 / 暖心聚拢时隐藏照片星球；但散开（exploded）时仍应显示出来一起飞散
+      const hidePhoto = (state.mode === 'wreath' || state.mode === 'heart') && !state.exploded;
       orbs.forEach((o, i) => {
         if (i >= settings.orbs) { o.group.visible = false; return; }
         // 花环 / 暖心只保留粒子拼出的唯一造型：照片星球平滑缩小隐藏，避免在中心或轮廓上又拼出第二个小造型
@@ -1823,7 +1854,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       // 冰晶闪烁（树冠过半后再亮起）
       if (icePoints) {
         icePoints.material.uniforms.uTime.value = time;
-        icePoints.visible = !!(settings.ice && state.mode === 'tree' && !state.exploded && starIntro > .02);
+        icePoints.visible = !!(settings.ice && state.mode === 'tree' && !state.exploded && starIntro > .02 && decorSettled);
       }
 
       // 萤火
@@ -1965,6 +1996,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
         }
       });
       canvas.addEventListener('pointerleave', () => { down = false; canvas._dragDown = false; });
+      canvas.addEventListener('pointercancel', () => { down = false; canvas._dragDown = false; });
       canvas.addEventListener('wheel', e => {
         e.preventDefault();
         cam.zDist = clamp(cam.zDist + e.deltaY * .012, 11, 27);
@@ -1983,8 +2015,9 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       let best = -1, bd = 46;
       const v = new THREE.Vector3();
       orbs.forEach((o, i) => {
-        if (!o.group.visible) return;
+        if (!o.group.visible || o.scK < .35) return;
         o.group.getWorldPosition(v).project(camera);
+        if (!(v.z < 1)) return;   // 相机背后 / 远裁剪面外的星球不参与点击和悬停
         const x = (v.x * .5 + .5) * W;
         const y = (-v.y * .5 + .5) * H2;
         const d = Math.hypot(x - sx, y - sy);
@@ -1997,8 +2030,9 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       let best = -1, bd = 190;
       const v = new THREE.Vector3();
       orbs.forEach((o, i) => {
-        if (!o.group.visible) return;
+        if (!o.group.visible || o.scK < .35) return;
         o.group.getWorldPosition(v).project(camera);
+        if (!(v.z < 1)) return;
         const sx = (v.x * .5 + .5) * W, sy = (-v.y * .5 + .5) * H2;
         const d = Math.hypot(sx - x, sy - y);
         if (d < bd) { bd = d; best = i; }
@@ -2006,7 +2040,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       if (best < 0 && orbs.length) {
         let bc = 1e9;
         orbs.forEach((o, i) => {
-          if (!o.group.visible) return;
+          if (!o.group.visible || o.scK < .35) return;
           o.group.getWorldPosition(v).project(camera);
           const d = Math.hypot(v.x, v.y);
           if (d < bc) { bc = d; best = i; }
@@ -2023,7 +2057,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       const v = new THREE.Vector3();
       const minR = Math.min(W, H2) * .17;
       orbs.forEach((o, i) => {
-        if (!o.group.visible || i >= settings.orbs) return;
+        if (!o.group.visible || o.scK < .35 || i >= settings.orbs) return;
         visible.push(i);
         o.group.getWorldPosition(v).project(camera);
         const sx = (v.x * .5 + .5) * W, sy = (-v.y * .5 + .5) * H2;
@@ -2198,6 +2232,8 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     function playIntro() {
       if (FAST) { introK = 1; introActive = false; cam.intro = 1; return; }
       // 开场：复刻 zwxll/galaxy-christmas-tree —— 星盘旋转展开，树体自底向上螺旋生长（着色器 uIntro 驱动）
+      morphOn = false; decorSettled = true;
+      setDecorVisibility(state.mode);
       introT = 0; introK = 0; introActive = true;
       cam.intro = 0;
       systems.forEach(sys => {

@@ -270,7 +270,7 @@
   scaleUI();
   window.addEventListener('resize', scaleUI);
 
-  let frameIdx = -1, frameToken = 0, activeImg = null, frameOpenedAt = -1e9, frameClosedAt = -1e9;
+  let frameIdx = -1, frameToken = 0, activeImg = null, activeUrl = '', frameOpenedAt = -1e9, frameClosedAt = -1e9;
   let frameCloseArmed = true, lastHandG = '', handLostAt = 0;
   // OK 开框的「松开即放下」状态：开框后必须等手离开 OK 姿态（带 160ms 防抖）才放下，避免开框瞬间就掉
   let frameOkAutoClose = false, okHeld = false, okReleaseTimer = 0, okReleaseDelay = 0, okReleaseGesture = '';
@@ -303,8 +303,9 @@
       else { frame.style.width = '500px'; frame.style.height = '500px'; }
       return;
     }
+    // 保持原图原始横竖比例：竖图、横图、超宽 / 超长图都完整显示，不再为了填满方框而裁掉边缘
     let ar = img.naturalWidth / img.naturalHeight;
-    ar = Math.min(1.55, Math.max(.62, ar));
+    if (!isFinite(ar) || ar <= 0) ar = 1;
     let maxW = 720, maxH = 500;
     if (isCompactViewport()) {
       // 手机（含横屏手机）：相框不缩放，按真实像素留出边距与两侧按钮空间
@@ -326,8 +327,11 @@
     const modal = $('#frameModal');
     const frame = $('#fmFrame');
     const wasOpen = !modal.classList.contains('hidden');
+    // 已经在看同一张：不重复触发一次淡入淡出
+    if (wasOpen && i === frameIdx && activeUrl === url) return;
     const dir = frameIdx < 0 ? 0 : (i > frameIdx ? 1 : -1);
     frameIdx = i;
+    activeUrl = url;
     updateFrameCount();
     if (!wasOpen) {
       frameOpenedAt = performance.now();
@@ -337,6 +341,9 @@
       frameOkAutoClose = source === 'ok';
       okHeld = frameOkAutoClose;
       cancelOkRelease();
+      // 流星飞行途中手就已经松开 OK（比较常见）：开框时不能永远停在待命状态。
+      // 照片照常弹出并停留约 0.7 秒，再自动放下；期间重新比 OK / ✌️ / 🖐 都会接管，不会误收。
+      if (frameOkAutoClose && lastHandG !== 'ok' && lastHandG !== 'pinch') scheduleOkRelease(700, 'opened-released');
       clearFmHot();
     }
     XmasAudio.chime(true);
@@ -353,6 +360,14 @@
       // 首次打开：等图片解码完成再显示相框并弹出，避免大图解码期间先闪出一个空的小画框
       if (!wasOpen) {
         modal.classList.remove('hidden');
+        // 照片真正亮出来才开始算「刚打开」保护时间（大图预加载可能耗时数百毫秒）
+        frameOpenedAt = performance.now();
+        frameCloseArmed = !(lastHandG === 'ok' || lastHandG === 'pinch');
+        // 预加载大图期间手才松开 OK 的情况：等照片真正亮出来后再给 0.7 秒停留，然后自动放下
+        if (frameOkAutoClose && okHeld && lastHandG !== 'ok' && lastHandG !== 'pinch') {
+          cancelOkRelease();
+          scheduleOkRelease(700, 'shown-released');
+        }
         frame.classList.remove('fmPop');
         void frame.offsetWidth;
         frame.classList.add('fmPop');
@@ -360,10 +375,15 @@
       nxt.src = pre.src || url;
       layoutFrame(pre.naturalWidth ? pre : nxt);
       nxt.classList.remove('fmOutLeft', 'fmOutRight', 'fmInLeft', 'fmInRight');
-      cur.classList.add('show');
-      cur.classList.remove('fmInLeft', 'fmInRight');
       const slide = wasOpen && dir !== 0;
-      cur.classList.add(dir < 0 ? 'fmOutRight' : 'fmOutLeft');
+      if (slide) {
+        cur.classList.add('show');
+        cur.classList.remove('fmInLeft', 'fmInRight');
+        cur.classList.add(dir < 0 ? 'fmOutRight' : 'fmOutLeft');
+      } else {
+        // 首次打开 / 关闭后再打开：旧图立即隐藏，避免相框弹开瞬间先闪出上一张照片
+        cur.classList.remove('show', 'fmInLeft', 'fmInRight', 'fmOutLeft', 'fmOutRight');
+      }
       nxt.classList.add(slide ? (dir > 0 ? 'fmInRight' : 'fmInLeft') : 'fmInRight');
       // 首次打开时同时挂上 show：淡入动画结束后不会在 320–330ms 之间出现一帧空黑
       if (!wasOpen) nxt.classList.add('show');
@@ -389,6 +409,11 @@
   }
   function stepFrame(d) {
     if (!frameOpen() || !photos.length) return;
+    if (photos.length <= 1) { toast('只有一张照片 · 点「+ 放入我的照片」添加更多'); return; }
+    // 用按钮 / 键盘 / 滑动主动翻看照片：与手势换图一致，退出「OK 松开即自动放下」，避免翻到一半照片自己收起
+    if (frameOkAutoClose || okHeld || okReleaseTimer) {
+      frameOkAutoClose = false; okHeld = false; cancelOkRelease();
+    }
     const n = photos.length;
     openFrame(((frameIdx + d) % n + n) % n);
   }
@@ -432,6 +457,7 @@
     frameClosedAt = performance.now();
     modal.classList.add('hidden');
     frameIdx = -1;
+    activeUrl = '';
     clearFmHot();
   }
   const relayoutFrame = () => { if (frameOpen()) layoutFrame(); };
@@ -657,7 +683,13 @@
     if (frameOpen()) return false;
     if (meteor && meteor.phase === 'fly') return false;
     const i = Engine.randomOrb ? Engine.randomOrb() : Engine.nearestOrb(innerWidth / 2, innerHeight / 2);
-    if (i < 0) { toast('照片都收起来了 · 先在右侧把「照片挂载数」调大'); return false; }
+    if (i < 0) {
+      const md = Engine.mode;
+      if ((md === 'wreath' || md === 'heart') && !Engine.exploded) toast('当前形态下照片星球已收起 · 用 1–4 换成圣诞树，或握拳散开后再比 OK');
+      else if (photos.length && Math.min(settings.orbs, MAX_ORBS) > 0) toast('照片星球正在就位 · 稍等片刻再比 OK');
+      else toast('照片都收起来了 · 先在右侧把「照片挂载数」调大');
+      return false;
+    }
     const url = photos[i];
     if (!url) return false;
     if (Engine.flareOrb) Engine.flareOrb(i);
@@ -782,9 +814,16 @@
         if (picked.length) toast('请放入 JPG / PNG / WebP 图片');
         return;
       }
+      const openedUrl = frameIdx >= 0 ? activeUrl : '';
       const urls = files.map(f => URL.createObjectURL(f));
       objectURLs.push(...urls);
       photos = urls.concat(photos);
+      // 相框开着（或正在预加载待弹出）时放入新照片（拖入 / Ctrl+V）：新照片排在最前，索引会整体后移，必须同步正在看的这张
+      if (openedUrl) {
+        const ni = photos.indexOf(openedUrl);
+        if (ni >= 0) { frameIdx = ni; updateFrameCount(); }
+        else if (frameOpen()) closeFrame();
+      }
       settings.orbs = Math.min(photos.length, MAX_ORBS);
       renderThumbs(); updateMeta();
       await Engine.setPhotos(photos);
@@ -815,10 +854,9 @@
     const btnFull = $('#btnFull');
     const canFullscreen = !!(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen);
     if (!canFullscreen) {
-      // iPhone Safari 等不支持网页全屏的环境：隐藏无效的「全屏体验」按钮，避免点了没反应
+      // iPhone Safari 等不支持网页全屏的环境：只隐藏无效的「全屏体验」按钮；
+      // 不能整块隐藏 #topTools，否则会把「安装到桌面」按钮一起藏掉（iOS 恰恰最需要安装引导）
       btnFull.style.display = 'none';
-      const tt = $('#topTools');
-      if (tt) tt.style.display = 'none';
     }
     btnFull.addEventListener('click', () => {
       try {
@@ -955,6 +993,11 @@
     return {
       onStatus(st) {
         const off = $('#camOff');
+        // 摄像头停止 / 出错时检测循环也停了：重置手势记忆；如果照片是靠 OK 自动放下的状态，也要按时轻轻放下
+        if (st === 'idle' || st === 'error') {
+          lastHandG = ''; frameCloseArmed = true;
+          if (frameOpen() && frameOkAutoClose && okHeld) scheduleOkRelease(110, '');
+        }
         if (st === 'camera') {
           off.style.display = 'flex';
           off.innerHTML = '正在唤醒摄像头…<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px">请在弹窗中允许使用摄像头</span>';
@@ -1127,7 +1170,9 @@
 
   function fillDevices(devs) {
     const sel = $('#selCam');
-    const cur = sel.value;
+    const raw = sel.value;
+    // 兼容旧版 HTML 里没有 value 的「默认摄像头」选项（其 value 会等于中文文案），避免重建列表后选中项变空
+    const cur = raw && raw !== '默认摄像头' ? raw : 'default';
     sel.innerHTML = '<option value="default">默认摄像头</option>';
     devs.forEach(d => {
       const o = document.createElement('option');
@@ -1135,7 +1180,7 @@
       o.textContent = d.label || ('摄像头 ' + (sel.length));
       sel.appendChild(o);
     });
-    if (cur) sel.value = cur;
+    sel.value = Array.from(sel.options).some(o => o.value === cur) ? cur : 'default';
   }
 
   async function boot() {

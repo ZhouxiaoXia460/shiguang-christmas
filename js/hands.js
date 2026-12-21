@@ -13,11 +13,14 @@
       const msg = e && e.message ? String(e.message) : '';
       if (location.protocol === 'file:') return 'insecure';
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'insecure';
-      if (S.status === 'loading' || /model|wasm|import|fetch|network|timeout/i.test(msg)) return 'model';
+      // 先按 DOMException 名称判定摄像头错误：部分浏览器摄像头超时错误的 message 里也带 timeout，
+      // 不能被后面的 model 关键字误判成「手势模型加载失败」
+      if (name === 'ModelTimeoutError') return 'model';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') return 'denied';
       if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'notfound';
       if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return 'busy';
       if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') return 'constraint';
+      if (S.status === 'loading' || /model|wasm|import|network|dynamically imported/i.test(msg)) return 'model';
       return 'unknown';
     }
     let video = null, overlay = null, octx = null, landmarker = null, stream = null;
@@ -60,29 +63,37 @@
 
     async function loadModel() {
       if (landmarker) return;
-      stage('loading');
-      // 首次加载失败后重试时给模块 URL 加时间戳，绕过浏览器对失败动态 import 的缓存
-      const bust = modelAttempts++ > 0 ? ('?retry=' + Date.now()) : '';
-      const vision = await import(libUrl('libs/vision_bundle.mjs') + bust);
-      const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
-      const base = { modelAssetPath: libUrl('libs/hand_landmarker.task') };
-      // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
-      const order = ['CPU', 'GPU'];
-      let lastErr = null;
-      for (const delegate of order) {
-        try {
-          landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { ...base, delegate },
-            runningMode: 'VIDEO', numHands: 1,
-            // 阈值放低：暗光 / 手离得稍远时更不容易丢帧
-            minHandDetectionConfidence: .30,
-            minHandPresenceConfidence: .30,
-            minTrackingConfidence: .35
-          });
-          S.delegate = delegate; lastErr = null; break;
-        } catch (e) { lastErr = e; }
-      }
-      if (lastErr) throw lastErr;
+      // 摄像头加载途中切换设备等场景可能并发调用：共用同一个加载过程，避免重复创建 MediaPipe 实例
+      if (loadModel._p) return loadModel._p;
+      const p = (async () => {
+        stage('loading');
+        // 首次加载失败后重试时给模块 URL 加时间戳，绕过浏览器对失败动态 import 的缓存
+        const bust = modelAttempts++ > 0 ? ('?retry=' + Date.now()) : '';
+        const vision = await import(libUrl('libs/vision_bundle.mjs') + bust);
+        const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
+        const base = { modelAssetPath: libUrl('libs/hand_landmarker.task') };
+        // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
+        const order = ['CPU', 'GPU'];
+        let lastErr = null;
+        for (const delegate of order) {
+          try {
+            landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+              baseOptions: { ...base, delegate },
+              runningMode: 'VIDEO', numHands: 1,
+              // 阈值放低：暗光 / 手离得稍远时更不容易丢帧
+              minHandDetectionConfidence: .30,
+              minHandPresenceConfidence: .30,
+              minTrackingConfidence: .35
+            });
+            S.delegate = delegate; lastErr = null; break;
+          } catch (e) { lastErr = e; }
+        }
+        if (lastErr) throw lastErr;
+      })();
+      loadModel._p = p;
+      // 只清理「自己」这份缓存：超时后重试已换上新加载过程时，旧加载失败不能把新的缓存清掉
+      p.catch(() => { if (loadModel._p === p) loadModel._p = null; });
+      return p;
     }
 
     let starting = false, startGen = 0;
@@ -93,6 +104,12 @@
       starting = true;
       const gen = ++startGen;
       let myStream = null;
+      // 只清理「本次启动」创建的流：并发启动（如模型还在加载时切换摄像头）时不能误杀后一次启动刚打开的摄像头
+      const dropMine = () => {
+        try { if (myStream) myStream.getTracks().forEach(t => t.stop()); } catch (err) {}
+        try { if (video && myStream && video.srcObject === myStream) video.srcObject = null; } catch (err) {}
+        if (stream === myStream) stream = null;
+      };
       try {
         stage('camera');
         S.errCode = ''; S.err = '';
@@ -132,7 +149,7 @@
         }
         if (lastErr) throw lastErr;
         // 等待授权期间若被取消（停止 / 切设备 / 卸载），立即释放这条流，避免摄像头指示灯一直亮
-        if (gen !== startGen) { myStream.getTracks().forEach(t => t.stop()); return false; }
+        if (gen !== startGen) { dropMine(); return false; }
         stream = myStream;
         video.muted = true;
         try { video.playsInline = true; video.setAttribute('playsinline', ''); } catch (e) {}
@@ -148,31 +165,32 @@
             if (S.active && !document.hidden && video && video.paused) video.play().catch(() => {});
           });
         }
-        if (gen !== startGen) {
-          stream.getTracks().forEach(t => t.stop());
-          if (video.srcObject === stream) video.srcObject = null;
-          stream = null;
-          return false;
-        }
+        if (gen !== startGen) { dropMine(); return false; }
         // 摄像头被拔掉 / 休眠 / 被系统收回时，自动回到未开启状态，避免一直显示「已开启」却识别不到
         const vt = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
         if (vt) vt.addEventListener('ended', () => { if (S.active) stop(); });
         let modelTimer = 0;
+        const modelPromise = loadModel();
         try {
           await Promise.race([
-            loadModel(),
+            modelPromise,
             new Promise((_, reject) => {
               modelTimer = setTimeout(() => {
+                // 加载超时（常见于网络卡死导致动态 import 一直挂起）：丢掉这份缓存，
+                // 让用户点重试时能带着新的 ?retry= 时间戳重新发起加载，而不是永远复用同一个挂起的 Promise
+                if (loadModel._p === modelPromise) loadModel._p = null;
                 const e = new Error('手势模型加载超时，请检查网络后重试');
                 e.name = 'ModelTimeoutError'; reject(e);
               }, 60000);
             })
           ]);
         } finally { clearTimeout(modelTimer); }
-        if (gen !== startGen) {
-          if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-          try { video.srcObject = null; } catch (e) {}
-          return false;
+        if (gen !== startGen) { dropMine(); return false; }
+        // 等模型的这段时间里摄像头可能被拔掉 / 被系统回收：轨道已结束时不能把状态挂成「运行中」却永远没有画面
+        const vtAfter = myStream && myStream.getVideoTracks && myStream.getVideoTracks()[0];
+        if (!vtAfter || vtAfter.readyState === 'ended') {
+          const e = new Error('camera track ended during model load');
+          e.name = 'NotReadableError'; throw e;
         }
         S.active = true; S.err = ''; S.errCode = '';
         lastVideoTime = -1; lastHandAt = 0; lastDetectAt = 0; noFrameSince = 0; detectFail = 0; smooth = null;
@@ -181,14 +199,16 @@
         loop();
         return true;
       } catch (e) {
-        if (myStream && stream !== myStream) { try { myStream.getTracks().forEach(t => t.stop()); } catch (err) {} }
-        if (gen === startGen) {
-          S.err = e && e.message ? e.message : String(e);
-          S.errCode = classifyError(e);
-          stage('error');
-          if (cbs.onError) cbs.onError(S.errCode);
-          stop(true);
+        if (gen !== startGen) {
+          // 过期启动（已被停止 / 被新一次启动取代）：只回收自己的流，不改全局状态
+          dropMine();
+          return false;
         }
+        S.err = e && e.message ? e.message : String(e);
+        S.errCode = classifyError(e);
+        stage('error');
+        if (cbs.onError) cbs.onError(S.errCode);
+        stop(true);
         return false;
       } finally {
         if (gen === startGen) starting = false;
@@ -203,6 +223,7 @@
       if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
       try { video.srcObject = null; } catch (e) {}
       clear();
+      S.gesture = '';
       if (!keepStatus) stage('idle');
     }
 

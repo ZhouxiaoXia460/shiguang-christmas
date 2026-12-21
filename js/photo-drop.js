@@ -138,7 +138,9 @@
 
   document.addEventListener('paste', function (e) {
     var t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    // 只有可输入文字的元素才屏蔽粘贴；滑块 / 复选框获得焦点时 Ctrl+V 仍然应该能放照片
+    if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable ||
+        (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|file|color)$/i.test(t.type || 'text')))) return;
 
     var cd = e.clipboardData;
     if (!cd) return;
