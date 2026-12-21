@@ -703,7 +703,7 @@
     if (!url) return false;
     if (Engine.flareOrb) Engine.flareOrb(i);
     const src = Engine.getOrbScreen ? Engine.getOrbScreen(i) : null;
-    toast(label + ' · 随机取出一颗回忆');
+    toast(label + ' · 取出一颗回忆');
     playMeteorPick(i, src, () => {
       if (frameOpen()) return;
       let idx = photos[i] === url ? i : photos.indexOf(url);
@@ -1275,14 +1275,16 @@
         if (!HandTracker.active && !HandTracker.starting) toggleHands();
       }, 1450);
     };
-    // 进入圣诞树界面后后台预热手势模型：等开场文字/揭幕动画结束再开始，避免和开场动画抢 CPU；
-    // 预热只下载并初始化模型，不会申请摄像头权限（手机端仍由用户点击触发摄像头）
+    // 手势模型后台预热：三行祝福全部落定、开始 2 秒停留时（约开场 3.5 秒）就静默下载并初始化模型，
+    // 把原本开场后干等的几秒藏进停留 / 淡出 / 星尘揭幕里；等到界面完全出现时，模型通常已就绪或只剩收尾。
+    // 预热只更新隐藏的摄像头卡片进度，不会申请摄像头权限（手机端仍由用户点击触发摄像头）。
+    // afterIntroOpening 里仍保留一次幂等兜底（跳过开场 / 开场异常时立即预热）。
     let preloadStarted = false;
     const preloadHandModel = () => {
       if (preloadStarted) return;
       preloadStarted = true;
-      // 自动化测试的 fast 模式不触发预热，避免真实模型下载 / 编译影响回归测试时序
-      if (/[?&](fast|skipintro)=1/.test(location.search)) return;
+      // 自动化测试的 fast / skipintro / nopreload 模式不触发预热，避免真实模型下载 / 编译影响回归测试时序
+      if (/[?&](fast|skipintro|nopreload)=1/.test(location.search)) return;
       if (isWeChat() || location.protocol === 'file:') return;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
       if (!window.HandTracker || !HandTracker.preload) return;
@@ -1308,11 +1310,16 @@
       ld.classList.add('out');
       setTimeout(() => { try { ld.style.visibility = 'hidden'; } catch (e) {} }, 650);
 
-      // 开场仪式：树体生长 + 右侧逐字手写祝福 → 停留 → 淡出 → 星光揭幕 + 按键错峰出场
+      // 开场仪式：树体生长 + 逐行浮现的手写祝福（金光扫过）→ 停留 → 淡出 → 星光揭幕 + 按键错峰出场
       setTimeout(() => {
         try {
           if (window.IntroOpening && window.IntroOpening.start) {
-            window.IntroOpening.start({ onDone: afterIntroOpening });
+            window.IntroOpening.start({
+              // 三行祝福全部落定 → 稍等 0.36 秒（最后一道金光扫过高潮中后段）→ 后台预热手势模型；
+              // 不申请摄像头、不改变界面，停留 / 淡出 / 揭幕全部照常进行
+              onSettled: () => { setTimeout(preloadHandModel, 360); },
+              onDone: afterIntroOpening
+            });
           } else {
             revealFallback();
             afterIntroOpening();

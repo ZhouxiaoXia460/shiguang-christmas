@@ -65,7 +65,7 @@
     let orbFallbackTex = null;
     let spinner = { vx: 0, vy: 0, rotX: 0, manualT: -1e9 };
     let mouse = { x: -999, y: -999, nx: 0, ny: 0 };
-    let cam = { zDist: 21, px: 0, py: 0, intro: 0, introDur: 3.6 };
+    let cam = { zDist: 21, px: 0, py: 0, intro: 0, introDur: 5.5 };
     let hoverIdx = -1, orbHoverK = 0, modeDimCur = 1;
     let introPlayed = false;
     let introK = 1, introT = 0, introActive = false, camLift = 0;
@@ -75,7 +75,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     // 形态切换进度：星形 / 挂饰 / 地面光池 / 花环蝴蝶结等装饰等粒子主体基本成形后再出现，
     // 避免切换途中蝴蝶结浮在还没散开的树上、金星和挂饰凭空悬在星光云里
     let morphOn = false, morphClock = 0, morphDur = 1, decorSettled = true;
-    const INTRO_DUR = 3.6;
+    const INTRO_DUR = 6.0;
     // 开场生长由着色器按 uIntro 驱动；用户提前切形态 / 散开 / 聚拢时立刻收束到完成态，避免半成品卡住
     function endIntro() {
       if (!introActive && introK >= 1) return;
@@ -1358,7 +1358,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       // 开场：照片从星尘中汇聚
       if (!introPlayed && !FAST) {
         orbs.forEach(o => {
-          o.morph = { from: new THREE.Vector3(rand(-11, 11), rand(-1, 9), rand(-5, 5)), t: 0, dur: 2.7 };
+          o.morph = { from: new THREE.Vector3(rand(-11, 11), rand(-1, 9), rand(-5, 5)), t: 0, dur: 4.5 };
         });
       }
       applyOrbCount(true);
@@ -1519,7 +1519,9 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     function applyOrbCount() { applyCounts(); }
 
     function applySettings(s) {
+      const prevOrbs = settings.orbs;
       Object.assign(settings, s);
+      if (prevOrbs !== settings.orbs) resetOrbBag();
       const colorMap = { '随光': 0xffffff, '暗绿': 0xa9c9b2, '暖金': 0xf0c98c, '冰蓝': 0xb3d6e2 };
       const treeKind = k => k === 'leaf' || k === 'volume' || k === 'filament' || k === 'tassel' || k === 'crown';
       const galaxyKind = k => k === 'galaxyRing' || k === 'galaxyDisk' || k === 'galaxyArm' || k === 'galaxyDust' || k === 'galaxySpark';
@@ -1668,7 +1670,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       state.time += dt;
       const time = state.time;
 
-      // 开场生长推进（3.6s，与 zwxll/galaxy-christmas-tree 的 intro 节奏一致）
+      // 开场生长推进（6.0s：放慢星盘展开与树体自底向上螺旋生长，让开场三行祝福有足够时间逐行浮现）
       if (introActive) {
         introT += dt; introK = Math.min(1, introT / INTRO_DUR);
         if (introK >= 1) introActive = false;
@@ -2051,29 +2053,61 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
 
     /* ---------- 手势随机取照片 + 流星轨迹定位 ---------- */
     let lastRandOrb = -1;
-    // 从当前挂在树上的照片里随机挑一颗（尽量挑屏幕内看得见的，且不连续重复同一颗）
+    let orbBag = [];   // 洗牌袋：一轮之内每张照片只取一次，全部取完后再重新洗牌
+    function resetOrbBag() {
+      orbBag.length = 0;
+      lastRandOrb = -1;
+    }
+    // 从当前挂在树上的照片里取一颗：先把每张照片都取到一次（随机顺序），一轮用尽后再开新一轮随机
     function randomOrb() {
-      const visible = [], onScreen = [], far = [];
-      const v = new THREE.Vector3();
-      const minR = Math.min(W, H2) * .17;
+      const mounted = [], visible = [];
       orbs.forEach((o, i) => {
-        if (!o.group.visible || o.scK < .35 || i >= settings.orbs) return;
-        visible.push(i);
-        o.group.getWorldPosition(v).project(camera);
-        const sx = (v.x * .5 + .5) * W, sy = (-v.y * .5 + .5) * H2;
-        if (v.z < 1 && sx > 24 && sx < W - 24 && sy > 36 && sy < H2 - 36) {
-          onScreen.push(i);
-          // 离画面中心有一定距离的星球才有一道看得清的流星轨迹（正好挡在树后的星球飞出来只有一小截）
-          if (Math.hypot(sx - W / 2, sy - H2 / 2) > minR) far.push(i);
-        }
+        if (i >= settings.orbs || i >= photoURLs.length) return;
+        mounted.push(i);
+        if (o.group.visible && o.scK >= .35) visible.push(i);
       });
       if (!visible.length) return -1;
-      const pool = far.length ? far : onScreen.length ? onScreen : visible;
-      const filtered = pool.length > 1 ? pool.filter(i => i !== lastRandOrb) : pool;
-      const pick = filtered.length ? filtered : pool;
-      const idx = pick[Math.floor(Math.random() * pick.length)];
-      lastRandOrb = idx;
-      return idx;
+
+      // 照片增删 / 挂载数变化由 resetOrbBag 重置；这里仅防御性剔除已经不在树上的索引
+      orbBag = orbBag.filter(i => i < settings.orbs && i < photoURLs.length);
+      if (!orbBag.length) {
+        orbBag = mounted.slice();
+        for (let k = orbBag.length - 1; k > 0; k--) {
+          const j = Math.floor(Math.random() * (k + 1));
+          const tmp = orbBag[k]; orbBag[k] = orbBag[j]; orbBag[j] = tmp;
+        }
+        // 新一轮的第一张尽量不要和上一轮最后一张相同
+        if (orbBag.length > 1 && orbBag[0] === lastRandOrb) {
+          const j = 1 + Math.floor(Math.random() * (orbBag.length - 1));
+          const tmp = orbBag[0]; orbBag[0] = orbBag[j]; orbBag[j] = tmp;
+        }
+      }
+
+      const candidates = orbBag.filter(i => visible.indexOf(i) >= 0);
+      if (!candidates.length) return -1;   // 剩下的照片暂时被形态收起 / 正在归位，等它们重新可见
+
+      // 同一轮中优先取屏幕内、离画面中心较远的星球，流星轨迹更完整；无论顺序如何，本轮每张都会取到
+      const selected = orbBag.length > 1 ? null : candidates[0];
+      let pickIdx = selected;
+      if (pickIdx == null) {
+        const v = new THREE.Vector3();
+        const minR = Math.min(W, H2) * .17;
+        const far = [], onScreen = [], others = [];
+        candidates.forEach(idx => {
+          const o = orbs[idx];
+          o.group.getWorldPosition(v).project(camera);
+          const sx = (v.x * .5 + .5) * W, sy = (-v.y * .5 + .5) * H2;
+          const inView = v.z < 1 && sx > 24 && sx < W - 24 && sy > 36 && sy < H2 - 36;
+          if (inView && Math.hypot(sx - W / 2, sy - H2 / 2) > minR) far.push(idx);
+          else if (inView) onScreen.push(idx);
+          else others.push(idx);
+        });
+        const pool = far.length ? far : onScreen.length ? onScreen : others;
+        pickIdx = pool[Math.floor(Math.random() * pool.length)];
+      }
+      orbBag = orbBag.filter(i => i !== pickIdx);
+      lastRandOrb = pickIdx;
+      return pickIdx;
     }
     // 某颗照片星球的屏幕坐标（CSS 像素，相对视口左上角）
     function getOrbScreen(i) {
@@ -2218,6 +2252,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     async function setPhotos(urls) {
       const token = ++photoLoadToken;
       photoURLs = urls.slice(0, 40);
+      resetOrbBag();
       if (!orbFallbackTex) orbFallbackTex = orbPlaceholderTexture();
       orbTextures.forEach(t => { if (t && t !== orbFallbackTex) { try { t.dispose(); } catch (e) {} } });
       orbTextures = new Array(photoURLs.length).fill(null);
@@ -2246,7 +2281,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       // 照片星球从外围星尘中飞入（与树体同步生长）
       orbs.forEach(o => {
         o.popped = false;
-        o.morph = { from: new THREE.Vector3(rand(-11, 11), rand(-1, 9), rand(-5, 5)), t: 0, dur: 2.7 };
+        o.morph = { from: new THREE.Vector3(rand(-11, 11), rand(-1, 9), rand(-5, 5)), t: 0, dur: 4.5 };
       });
       // 挂饰：先藏在星尘球壳里，待树冠过半后飞入归位（与树体生长错峰）
       ornIntroT = 0;
@@ -2340,7 +2375,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     return {
       init, setPhotos, setMode, explode, gather, applySettings, resize, setHand, setHandPalm, capture, playIntro,
       setOpeningFocus: on => { openingFocus = !!on; },
-      pickOrb, nearestOrb, randomOrb, getOrbScreen, flareOrb,
+      pickOrb, nearestOrb, randomOrb, resetOrbBag, getOrbBag: () => orbBag.slice(), getOrbScreen, flareOrb,
       getRotation: () => ({ x: world.rotation.x, y: world.rotation.y }),
       get handPalm() { return !!(state.hand.active && state.hand.palm); },
       get mode() { return state.mode; },

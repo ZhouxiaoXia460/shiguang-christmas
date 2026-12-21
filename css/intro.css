@@ -1,11 +1,11 @@
 /* ==========================================================================
    开场祝福文字 + 星光揭幕 + 全界面出场动画
-   参考：zwxll/galaxy-christmas-tree 的右侧手写祝福逐字打印样式；
-         animate.css（backOut / fadeInUp 缓动）、Hover.css（float-shadow 光晕）、
-         Magic UI（shimmer / sparkles / border-beam 的流光思路）
+   文字动画参考 GitHub 热门文本揭示效果（GSAP SplitText / Codrops / Magic UI）：
+   逐行依次出现（每行间隔约 0.8s），每个字以 3D 翻转 + 上浮 + 模糊渐清落入位置，
+   落定后一道金光横向扫过；不再使用打字机逐字敲出。
    ========================================================================== */
 
-/* ---------- 开场祝福文字（逐字打印 + 金色闪烁光标） ---------- */
+/* ---------- 开场祝福文字（逐行浮现 + 金光扫过） ---------- */
 .intro-poetry{
   position:fixed; inset:0; z-index:45; pointer-events:none;
   -webkit-user-select:none; user-select:none;
@@ -18,7 +18,7 @@
   transition:opacity .9s cubic-bezier(.4,0,.2,1), transform .95s cubic-bezier(.4,0,.2,1), filter .95s ease;
 }
 .poetry-letter{
-  position:fixed; right:6.5vw; top:25vh; max-width:32vw;
+  position:fixed; right:6.5vw; top:25vh; max-width:40vw;
   padding:12px 16px; text-align:left;
   transform:translateX(0);
 }
@@ -40,21 +40,63 @@
   text-shadow:0 2px 8px rgba(0,0,0,.92), 0 0 18px rgba(248,212,123,.24);
 }
 .poetry-line{
-  min-height:1.88em; white-space:nowrap;
+  position:relative; display:block; white-space:nowrap;
 }
+.poetry-lines .poetry-line{min-height:1.88em}
 .intro-poetry.font-ready .poetry-to,
 .intro-poetry.font-ready .poetry-lines{
   font-family:"Long Cang", STKaiti, "Kaiti SC", KaiTi, "Songti SC", STSong, "FangSong", "Noto Serif SC", Georgia, serif;
   font-weight:400;
 }
-.typing-cursor{
-  display:inline-block; width:2px; height:.92em; margin-left:4px;
-  vertical-align:-.08em; border-radius:1px;
-  background:#f8d47b;
-  box-shadow:0 0 8px #f8d47b, 0 0 16px rgba(248,212,123,.55);
-  animation:poetryBlink .8s steps(2, start) infinite;
+/* 每个字：3D 翻转 + 上浮 + 由模糊到锐利，同一行内逐个错峰落定 */
+.poetry-ch{
+  display:inline-block;
+  opacity:0;
+  transform:translate3d(0,.62em,0) rotateX(-80deg) scale(.86);
+  transform-origin:50% 100%;
+  filter:blur(12px);
+  will-change:transform, opacity, filter;
 }
-@keyframes poetryBlink{0%,100%{opacity:1}50%{opacity:0}}
+.poetry-line.is-in .poetry-ch{
+  animation:poetryCharIn .88s cubic-bezier(.16,1,.3,1) both;
+  animation-delay:calc(var(--ci, 0) * 42ms);
+}
+@keyframes poetryCharIn{
+  0%{opacity:0; transform:translate3d(0,.62em,0) rotateX(-80deg) scale(.86); filter:blur(12px)}
+  48%{opacity:1; filter:blur(0)}
+  100%{opacity:1; transform:translate3d(0,0,0) rotateX(0deg) scale(1); filter:blur(0)}
+}
+/* 整行落定后，一道香槟金流光从左到右扫过文字 */
+.poetry-line::after{
+  content:attr(data-text);
+  position:absolute; left:0; right:0; top:0;
+  text-align:inherit;
+  color:transparent;
+  text-shadow:none;
+  pointer-events:none;
+  background-image:linear-gradient(105deg,
+    rgba(255,255,255,0) 30%,
+    rgba(255,241,205,.92) 46%,
+    rgba(255,255,255,.98) 51%,
+    rgba(255,241,205,.9) 56%,
+    rgba(255,255,255,0) 72%);
+  background-size:240% 100%;
+  background-repeat:no-repeat;
+  background-position:140% 0;
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent;
+  opacity:0;
+  overflow:hidden;
+}
+.poetry-line.is-in::after{
+  animation:poetrySheen 1.25s cubic-bezier(.22,1,.36,1) var(--sheen-delay, .4s) both;
+}
+@keyframes poetrySheen{
+  0%{opacity:0; background-position:140% 0}
+  14%{opacity:1}
+  72%{opacity:.85}
+  100%{opacity:0; background-position:-60% 0}
+}
 
 /* ---------- 星光揭幕粒子层 ---------- */
 #revealFx{
@@ -324,6 +366,7 @@ body.ui-reveal #photoFab::before{
   .poetry-letter{
     left:50%; right:auto; top:calc(env(safe-area-inset-top, 0px) + 4.4vh);
     width:88vw; max-width:88vw; padding:4px 10px;
+    box-sizing:border-box;
     transform:translateX(-50%); text-align:center;
   }
   .poetry-to{
@@ -331,10 +374,10 @@ body.ui-reveal #photoFab::before{
     line-height:1.25; margin-bottom:4px; min-height:1.25em; letter-spacing:.05em;
   }
   .poetry-lines{
-    font-size:clamp(21px, 5.4vw, 26px);
+    font-size:clamp(19px, 5.4vw, 26px);
     line-height:1.52; letter-spacing:.07em;
   }
-  .poetry-line{min-height:1.52em}
+  .poetry-lines .poetry-line{min-height:1.52em}
 
   body.ui-reveal #topTools{animation-name:introFromRight}
   body.ui-reveal #handTools{animation-name:introFromRight}
@@ -360,17 +403,19 @@ body.ui-reveal #photoFab::before{
   .poetry-letter{
     left:auto; right:calc(env(safe-area-inset-right, 0px) + 4.2vw);
     top:50%; transform:translateY(-50%);
-    width:auto; max-width:34vw; padding:4px 8px; text-align:left;
+    width:auto; max-width:42vw; padding:4px 8px; text-align:left;
   }
   .poetry-to{font-size:clamp(17px, 5.2vh, 23px); line-height:1.25; margin-bottom:3px; min-height:1.25em; letter-spacing:.04em}
-  .poetry-lines{font-size:clamp(16px, 4.9vh, 21px); line-height:1.5; letter-spacing:.06em}
-  .poetry-line{min-height:1.5em}
+  .poetry-lines{font-size:clamp(15px, 4.9vh, 21px); line-height:1.5; letter-spacing:.06em}
+  .poetry-lines .poetry-line{min-height:1.5em}
 }
 
 /* 减少动态效果偏好 */
 @media (prefers-reduced-motion: reduce){
   .intro-poetry{transition-duration:.2s !important}
   .intro-poetry.is-fading{transition-duration:.25s !important}
+  .poetry-ch{opacity:1 !important; transform:none !important; filter:none !important; animation:none !important}
+  .poetry-line::after{display:none !important}
   body.ui-reveal #ui *,
   body.ui-reveal #ui *::before,
   body.ui-reveal #ui *::after{

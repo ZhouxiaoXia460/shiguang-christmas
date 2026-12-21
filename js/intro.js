@@ -1,29 +1,30 @@
 /* ==========================================================================
    开场仪式：
    1) 载入层淡出后，只有一棵正在生长的圣诞树（全部 UI 隐藏）
-   2) 右侧（手机端顶部居中）以手写体 Long Cang 逐字打印：
-        圣诞快乐，
+   2) 右侧（手机端顶部居中）以手写体 Long Cang 逐行浮现：
         小栗子，
-        我一直在
-      金色光标闪烁，样式对齐 zwxll/galaxy-christmas-tree
-   3) 停留约 2.3 秒后文字上浮模糊淡出
+        圣诞快乐，
+        我想要每一年都在你身边
+      每行间隔约 0.8 秒；每个字 3D 翻转上浮 + 由模糊变清晰，整行落定后金光扫过
+   3) 全部文字完全落定后停留 2 秒，再上浮模糊淡出
    4) 正式开场：星尘光环从树心扩散，按键 / 面板 / 导航按节奏错峰登场
    ========================================================================== */
 (function () {
   'use strict';
 
   var PHRASE = {
-    to: '圣诞快乐，',
-    lines: ['小栗子，', '我一直在']
+    to: '小栗子，',
+    lines: ['圣诞快乐，', '我想要每一年都在你身边']
   };
 
   var FAST = /[?&](fast|skipintro)=1/.test(location.search);
   var REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
-  var START_DELAY = 90;      // 文字开始出现（相对场景可见）
-  var TYPE_TO = 64;          // 抬头逐字速度 ms
-  var TYPE_LINE = 56;        // 正文逐字速度 ms
-  var HOLD_MS = 2350;        // 最后一个字出现后完整停留（要求 2–3 秒）
+  var START_DELAY = 560;     // 第一行开始出现（相对开场文字层启动，让树冠先长出一小截）
+  var LINE_GAP = 800;        // 相邻两行开始出现的间隔（约 0.8 秒）
+  var CHAR_STAGGER = 42;     // 同一行内逐字错峰间隔 ms
+  var CHAR_MS = 880;         // 单字浮现动画时长（与 intro.css poetryCharIn 一致）
+  var HOLD_MS = 2080;        // 最后一行完全落定后完整停留 2 秒（预留 1 帧动画落定余量）
   var FADE_LEAD = 520;       // 文字开始淡出后多久拉开 UI 大幕
   var FADE_MS = 940;         // 文字淡出时长
   var FX_DURATION = 1900;    // 星尘揭幕时长
@@ -34,6 +35,7 @@
   var timers = [];
   var fxRaf = 0;
   var onDoneCb = null;
+  var onSettledCb = null;   // 三行祝福全部落定（进入 2 秒停留）时回调：用于提前后台预热手势模型
 
   function $(sel) { return document.querySelector(sel); }
 
@@ -79,60 +81,70 @@
       var ov = $('#introPoetry');
       if (ov) ov.classList.add('hidden');
       done = true;
+      onSettledCb = null;
       if (onDoneCb) { var cb = onDoneCb; onDoneCb = null; cb(); }
     } catch (e) {}
   }
 
-  /* ---------- 逐字打印 ---------- */
-  function typePoetry(run) {
+  /* ---------- 逐行浮现：每字 3D 上浮 + 模糊渐清，整行落定后金光扫过 ---------- */
+  function fillLine(el, text, lineIdx) {
+    el.textContent = '';
+    el.dataset.text = text;
+    el.classList.remove('is-in');
+    el.classList.add('poetry-line');
+    el.style.setProperty('--line-i', String(lineIdx));
+    var chars = Array.from(text);
+    chars.forEach(function (ch, i) {
+      var s = document.createElement('span');
+      s.className = 'poetry-ch';
+      s.textContent = ch;
+      s.style.setProperty('--ci', String(i));
+      el.appendChild(s);
+    });
+    // 最后一个字完全显形后再扫一道金光，避免流光提前带出还没出现的字
+    el.style.setProperty('--sheen-delay', ((chars.length - 1) * CHAR_STAGGER + CHAR_MS - 180) + 'ms');
+    return chars.length;
+  }
+
+  function playPoetry(run) {
     var overlay = $('#introPoetry');
     var toEl = $('#poetryTo');
     var linesEl = $('#poetryLines');
     if (!overlay || !toEl || !linesEl) { fallbackReveal(); return; }
 
     overlay.classList.remove('hidden', 'is-fading', 'is-visible');
-    toEl.textContent = '';
     linesEl.innerHTML = '';
+
+    var lineEls = [toEl];
+    var lineCounts = [fillLine(toEl, PHRASE.to, 0)];
+    PHRASE.lines.forEach(function (lineText, i) {
+      var lineDiv = document.createElement('div');
+      linesEl.appendChild(lineDiv);
+      lineEls.push(lineDiv);
+      lineCounts.push(fillLine(lineDiv, lineText, i + 1));
+    });
+
     // 触发重排，保证 opacity 0 → 1 的淡入过渡生效
     void overlay.offsetWidth;
     overlay.classList.add('is-visible');
 
-    var cursor = document.createElement('span');
-    cursor.className = 'typing-cursor';
-
-    var t = START_DELAY;
-    var last = t;
-
-    var toChars = Array.from(PHRASE.to);
-    toChars.forEach(function (_, i) {
-      schedule(function () {
-        toEl.textContent = toChars.slice(0, i + 1).join('');
-        toEl.appendChild(cursor);
-      }, t, run);
-      t += TYPE_TO;
-    });
-    last = t - TYPE_TO;
-    t += 180;
-
-    PHRASE.lines.forEach(function (lineText) {
-      var lineDiv = document.createElement('div');
-      lineDiv.className = 'poetry-line';
-      linesEl.appendChild(lineDiv);
-      var chars = Array.from(lineText);
-      chars.forEach(function (_, ci) {
-        schedule(function () {
-          lineDiv.textContent = chars.slice(0, ci + 1).join('');
-          lineDiv.appendChild(cursor);
-        }, t, run);
-        t += TYPE_LINE;
-      });
-      last = t - TYPE_LINE;
-      t += 150;
+    var lastEnd = START_DELAY;
+    lineEls.forEach(function (el, i) {
+      var count = lineCounts[i] || 1;
+      var at = START_DELAY + i * LINE_GAP;
+      schedule(function () { el.classList.add('is-in'); }, at, run);
+      var end = at + (count - 1) * CHAR_STAGGER + CHAR_MS;
+      if (end > lastEnd) lastEnd = end;
     });
 
-    // 最后一个字出现 → 完整停留 2.35 秒 → 光标消失、文字上浮淡出
+    // 三行祝福全部落定、整行金光扫过开始的同时：通知外部可以静默预热手势模型了
+    // （只下载 / 初始化模型，不申请摄像头；剩余 2 秒停留 + 淡出 + 揭幕期间后台完成，不抢文字入场时的 CPU）
     schedule(function () {
-      cursor.remove();
+      if (onSettledCb) { var settled = onSettledCb; onSettledCb = null; try { settled(); } catch (e) {} }
+    }, lastEnd, run);
+
+    // 最后一行完全落定 → 完整停留 2 秒 → 文字上浮模糊淡出
+    schedule(function () {
       setOpeningFocus(false);
       overlay.classList.add('is-fading');
       overlay.classList.remove('is-visible');
@@ -149,12 +161,14 @@
         overlay.classList.add('hidden');
         overlay.classList.remove('is-fading');
         toEl.textContent = '';
+        toEl.removeAttribute('data-text');
+        toEl.classList.remove('poetry-line', 'is-in');
         linesEl.innerHTML = '';
         document.body.classList.add('intro-done');
         done = true;
         if (onDoneCb) { var cb = onDoneCb; onDoneCb = null; cb(); }
       }, FADE_MS + 40, run);
-    }, last + HOLD_MS, run);
+    }, lastEnd + HOLD_MS, run);
   }
 
   /* ---------- 星尘揭幕：树心冲击光环 + 放射星屑 + 全屏飘落金尘 ---------- */
@@ -311,6 +325,7 @@
     if (started) return;
     started = true;
     onDoneCb = opts && typeof opts.onDone === 'function' ? opts.onDone : null;
+    onSettledCb = opts && typeof opts.onSettled === 'function' ? opts.onSettled : null;
 
     if (FAST) {
       skip();
@@ -332,7 +347,7 @@
         }).catch(function () {});
       }
       try {
-        typePoetry(run);
+        playPoetry(run);
       } catch (e) {
         console.error('[intro]', e);
         fallbackReveal();
@@ -343,13 +358,18 @@
   function skip() {
     clearTimers();
     runId += 1;
+    onSettledCb = null;
     setOpeningFocus(false);
     var overlay = $('#introPoetry');
     if (overlay) {
       overlay.classList.add('hidden');
       overlay.classList.remove('is-visible', 'is-fading', 'font-ready');
       var toEl = $('#poetryTo'), linesEl = $('#poetryLines');
-      if (toEl) toEl.textContent = '';
+      if (toEl) {
+        toEl.textContent = '';
+        toEl.removeAttribute('data-text');
+        toEl.classList.remove('poetry-line', 'is-in');
+      }
       if (linesEl) linesEl.innerHTML = '';
     }
     var cv = $('#revealFx');
