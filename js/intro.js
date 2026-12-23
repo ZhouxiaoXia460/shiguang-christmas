@@ -4,7 +4,8 @@
    2) 右侧（手机端顶部居中）以手写体 Long Cang 逐行浮现：
         小栗子，
         圣诞快乐，
-        我想要每一年都在你身边
+        我要每一年都陪着你。
+        我们还有一辈子呢！
       每行间隔约 0.8 秒；每个字 3D 翻转上浮 + 由模糊变清晰，整行落定后金光扫过
    3) 全部文字完全落定后停留 2 秒，再上浮模糊淡出
    4) 正式开场：星尘光环从树心扩散，按键 / 面板 / 导航按节奏错峰登场
@@ -14,7 +15,7 @@
 
   var PHRASE = {
     to: '小栗子，',
-    lines: ['圣诞快乐，', '我想要每一年都在你身边']
+    lines: ['圣诞快乐，', '我要每一年都陪着你。', '我们还有一辈子呢！']
   };
 
   var FAST = /[?&](fast|skipintro)=1/.test(location.search);
@@ -35,7 +36,7 @@
   var timers = [];
   var fxRaf = 0;
   var onDoneCb = null;
-  var onSettledCb = null;   // 三行祝福全部落定（进入 2 秒停留）时回调：用于提前后台预热手势模型
+  var onSettledCb = null;   // 三行祝福全部落定（进入 2 秒停留）时回调：用于启动已预取模型的引擎初始化
 
   function $(sel) { return document.querySelector(sel); }
 
@@ -137,8 +138,8 @@
       if (end > lastEnd) lastEnd = end;
     });
 
-    // 三行祝福全部落定、整行金光扫过开始的同时：通知外部可以静默预热手势模型了
-    // （只下载 / 初始化模型，不申请摄像头；剩余 2 秒停留 + 淡出 + 揭幕期间后台完成，不抢文字入场时的 CPU）
+    // 三行祝福全部落定、整行金光扫过开始的同时：通知外部可以初始化已预取的手势模型了
+    // （模型字节已在开场 0 秒起后台下载；此时只做引擎初始化，不申请摄像头）
     schedule(function () {
       if (onSettledCb) { var settled = onSettledCb; onSettledCb = null; try { settled(); } catch (e) {} }
     }, lastEnd, run);

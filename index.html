@@ -112,7 +112,7 @@
   <h1>把回忆，<br>藏进一树星光。</h1>
   <p class="desc">张开手，让星光散落。<br>比个 👌 随机取一颗回忆，流星会带着它飞来。</p>
   <button id="btnAdd" class="add">+ 放入我的照片</button>
-  <p id="photoMeta">已导入 15 张照片，展示 15 张。放入的照片自动保存在本机浏览器，刷新不丢失。</p>
+  <p id="photoMeta">已导入 18 张照片，展示 18 张。放入的照片自动保存在本机浏览器，刷新不丢失。</p>
   <div id="thumbs"></div>
 </section>
 
@@ -150,8 +150,8 @@
 
     <section class="pSec">
       <h4>光效设置</h4>
-      <div class="pRow" id="photoListToggle" title="展开照片列表"><span>照片挂载数</span><b id="vOrbs">15 张</b></div>
-      <input type="range" id="sOrbs" min="0" max="15" value="15">
+      <div class="pRow" id="photoListToggle" title="展开照片列表"><span>照片挂载数</span><b id="vOrbs">18 张</b></div>
+      <input type="range" id="sOrbs" min="0" max="40" value="18">
       <div id="photoList" class="photoList hidden"></div>
       <div class="pRow"><span>挂饰数量</span><b id="vOrn">450 件</b></div>
       <input type="range" id="sOrn" min="0" max="1500" step="10" value="450">
@@ -209,19 +209,21 @@
 
 <!-- 相框 / 手势指南（放在 #ui 之外：fixed 遮罩才能铺满整个视口，内部用 zoom 跟随 UI 缩放） -->
 <!-- 回忆相框 -->
-<div id="frameModal" class="hidden">
+<div id="frameModal" class="hidden" data-frame-style="gold">
   <div class="fmWrap">
-    <button class="fmNav prev" id="fmPrev" title="上一张（←）">‹</button>
-    <div class="fmFrame" id="fmFrame">
+    <button class="fmNav prev" id="fmPrev" title="上一张（←）" aria-label="上一张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg></button>
+    <div class="fmFrame" id="fmFrame" data-frame-style="gold">
       <div class="fmPhoto"><img id="fmImg" alt=""><img id="fmImg2" alt=""></div>
-      <button class="fmClose" id="fmClose" title="关闭">✳</button>
-      <img class="fmBowImg left" src="assets/bow.svg" alt="">
-      <img class="fmBowImg right" src="assets/bow.svg" alt="">
-      <img class="fmCornerImg left" src="assets/corner.svg" alt="">
-      <img class="fmCornerImg right" src="assets/corner.svg" alt="">
-      <div class="fmBanner"><i>✦</i><span>MERRY CHRISTMAS</span><i>✦</i></div>
+      <span class="fmCornerMark tl" aria-hidden="true"></span>
+      <span class="fmCornerMark tr" aria-hidden="true"></span>
+      <span class="fmCornerMark bl" aria-hidden="true"></span>
+      <span class="fmCornerMark br" aria-hidden="true"></span>
+      <img class="fmCrest" id="fmCrest" src="assets/frame-crest.svg" alt="" aria-hidden="true">
+      <span class="fmTape" aria-hidden="true"></span>
+      <button class="fmClose" id="fmClose" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
+      <div class="fmBanner" aria-hidden="true"><span class="fmBannerWing l"></span><span class="fmBannerStar">✦</span><span class="fmBannerTxt" id="fmBannerTxt">MERRY CHRISTMAS</span><span class="fmBannerStar">✦</span><span class="fmBannerWing r"></span></div>
     </div>
-    <button class="fmNav next" id="fmNext" title="下一张（→）">›</button>
+    <button class="fmNav next" id="fmNext" title="下一张（→）" aria-label="下一张"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
     <p class="fmTip"><span id="fmCount"></span>轻点空白处收起<span class="fmKeyHint"> · ← → 切换</span><span class="fmSwipeHint"> · 左右滑动切换</span></p>
     <div class="fmGest" id="fmGest" aria-label="相框手势">
       <span data-g="prev"><i>🖐</i>上一张</span>

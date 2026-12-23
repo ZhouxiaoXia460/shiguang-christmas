@@ -6,7 +6,7 @@
    ========================================================================== */
 'use strict';
 
-var CACHE_NAME = 'shiguang-christmas-pwa-v5';
+var CACHE_NAME = 'shiguang-christmas-pwa-v7';
 // 只预缓存最小同源壳（体积都很小）；图标、CDN 脚本、照片、字体等由页面加载后的 CACHE_URLS 批量缓存
 var SHELL = [
   './',

@@ -205,8 +205,20 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       return t;
     }
 
+    // 圆形星球取景焦点（与界面缩略图一致）：[x, y] 为归一化焦点，图片对应点对准圆心并夹紧不露空
+    const PHOTO_FOCUS = { p12: [.82, .45] };
+    function photoFocal(u, iw, ih) {
+      const m = String(u || '').match(/\/([^/?#]+)\.(?:webp|jpg)(?:[?#]|$)/i);
+      const hit = m && PHOTO_FOCUS[m[1]];
+      if (hit) return { x: hit[0] / 100, y: hit[1] / 100 };
+      const ar = iw && ih ? iw / ih : 1;
+      if (ar < .70) return { x: .5, y: .25 };     // 9:16 / 2:3 长竖图取景上移，头脸尽量居中
+      if (ar > 1.08) return { x: .5, y: .45 };    // 横图左右居中、略偏上
+      return { x: .5, y: .38 };                   // 3:4 / 接近方形
+    }
+
     // 照片星球：512px 高清 + 精工金环 + 玻璃高光
-    function orbTexture(img) {
+    function orbTexture(img, focal) {
       const s = 512, c = document.createElement('canvas'); c.width = c.height = s;
       const g = c.getContext('2d'); const cx = s / 2, cy = s / 2;
       // 外发光
@@ -223,9 +235,13 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       if (!iw || !ih) return null;
       const sc = Math.max((r * 2) / iw, (r * 2) / ih);
       const dw = iw * sc, dh = ih * sc;
-      // 圆形星球必须裁成方形：横图左右居中裁；竖图把取景重心略上移（约 36% 处），避免人像头部被裁掉 / 偏离中心
-      const dx = dw > r * 2 + .5 ? cx - r - (dw - r * 2) * .5 : cx - dw / 2;
-      const dy = dh > r * 2 + .5 ? cy - r - (dh - r * 2) * .36 : cy - dh / 2;
+      // 圆形星球必须裁成方形：按横竖比例 / 单张焦点自适应取景（9:16 取景重心上移到 25% 处，3:4 约 38%，横图略偏上）
+      const foc = focal || (function () {
+        const ar = iw / ih;
+        return ar < .70 ? { x: .5, y: .25 } : ar > 1.08 ? { x: .5, y: .45 } : { x: .5, y: .38 };
+      })();
+      const dx = Math.min(cx - r, Math.max(cx + r - dw, cx - foc.x * dw));
+      const dy = Math.min(cy - r, Math.max(cy + r - dh, cy - foc.y * dh));
       g.drawImage(img, dx, dy, dw, dh);
       // 暖色氛围 + 玻璃高光（克制，保持照片本色）
       let ov = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
@@ -2222,7 +2238,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
 
     function applyPhotoTexture(i, img, token) {
       if (token !== photoLoadToken) return false;
-      const tex = orbTexture(img);
+      const tex = orbTexture(img, photoFocal(photoURLs[i], img.naturalWidth || img.width, img.naturalHeight || img.height));
       if (!tex) return false;
       const prev = orbTextures[i];
       if (prev && prev !== orbFallbackTex) { try { prev.dispose(); } catch (e) {} }

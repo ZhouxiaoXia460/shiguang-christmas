@@ -143,6 +143,36 @@
       ]);
     }
 
+    let assetPrefetch = null;   // 仅预下载资源（模块脚本 / 模型 / wasm），不初始化 wasm 引擎
+
+    // 三路并行下载：模块脚本、7.8MB 模型、约 9.4MB wasm 二进制同时拉取（只缓存为 Promise，立刻复用）
+    function getAssets() {
+      if (assetPrefetch) return assetPrefetch.promise;
+      // 首次加载失败后重试时给所有 URL 加时间戳，绕过浏览器对失败请求 / 动态 import 的缓存
+      const attempt = modelAttempts++;
+      const bust = attempt > 0 ? ('?retry=' + Date.now() + '-' + attempt) : '';
+      const simd = simdSupported();
+      const wasmName = 'vision_wasm_' + (simd ? 'internal' : 'nosimd_internal');
+      let modelFrac = 0, wasmFrac = 0;
+      const report = () => reportModelProgress(modelFrac * 44 + wasmFrac * 44);
+
+      const visionPromise = import(libUrl('libs/vision_bundle.mjs') + bust);
+      const modelPromise = fetchBinary(libUrl('libs/hand_landmarker.task') + bust,
+        f => { modelFrac = f; report(); }, 45000, 7819105);
+      const wasmPromise = fetchBinary(libUrl('libs/wasm/' + wasmName + '.wasm') + bust,
+        f => { wasmFrac = f; report(); }, 45000, simd ? 9423986 : 9294247)
+        // wasm 预取失败（如老浏览器 / 代理拦截）不致命：退回让 MediaPipe 自己加载
+        .catch(e => { if (e && e.name === 'ModelTimeoutError') throw e; return null; });
+
+      const promise = Promise.all([visionPromise, modelPromise, wasmPromise])
+        .then(([vision, modelBuf, wasmBuf]) => ({ vision, modelBuf, wasmBuf }));
+      const rec = { promise };
+      assetPrefetch = rec;
+      // 预取失败清掉缓存，下一次点击开启 / 预热会用新的 ?retry= 时间戳重新发起下载
+      promise.catch(() => { if (assetPrefetch === rec) assetPrefetch = null; });
+      return promise;
+    }
+
     async function loadModel() {
       if (landmarker) {
         if (S.modelState !== 'ready') setModelState('ready', 100);
@@ -152,26 +182,10 @@
       if (loadModel._p) return loadModel._p;
       const p = (async () => {
         S.modelError = '';
-        setModelState('loading', 0);
-        // 首次加载失败后重试时给所有 URL 加时间戳，绕过浏览器对失败请求 / 动态 import 的缓存
-        const attempt = modelAttempts++;
-        const bust = attempt > 0 ? ('?retry=' + Date.now() + '-' + attempt) : '';
-        const simd = simdSupported();
-        const wasmName = 'vision_wasm_' + (simd ? 'internal' : 'nosimd_internal');
-        let modelFrac = 0, wasmFrac = 0;
-        const report = () => reportModelProgress(modelFrac * 44 + wasmFrac * 44);
+        // 预取阶段可能已经把进度推到 88%：不要重置回 0，避免进度条倒退
+        if (S.modelState !== 'loading') setModelState('loading', 0);
 
-        // 三路并行：模块脚本、7.8MB 模型、约 9.4MB wasm 二进制同时下载；
-        // 之前是「先下 wasm → 再下模型」串行，弱网下耗时接近两倍。
-        const visionPromise = import(libUrl('libs/vision_bundle.mjs') + bust);
-        const modelPromise = fetchBinary(libUrl('libs/hand_landmarker.task') + bust,
-          f => { modelFrac = f; report(); }, 45000, 7819105);
-        const wasmPromise = fetchBinary(libUrl('libs/wasm/' + wasmName + '.wasm') + bust,
-          f => { wasmFrac = f; report(); }, 45000, simd ? 9423986 : 9294247)
-          // wasm 预取失败（如老浏览器 / 代理拦截）不致命：退回让 MediaPipe 自己加载
-          .catch(e => { if (e && e.name === 'ModelTimeoutError') throw e; return null; });
-
-        const [vision, modelBuf, wasmBuf] = await Promise.all([visionPromise, modelPromise, wasmPromise]);
+        const { vision, modelBuf, wasmBuf } = await getAssets();
         const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
         reportModelProgress(88);
 
@@ -219,7 +233,25 @@
       return p;
     }
 
-    // 进入树界面后在后台静默预热：不改变摄像头状态 S.status，只更新模型状态；失败也不抛到控制台
+    // 开场一开始只预下载资源：不初始化 wasm 引擎，几乎不占主线程，不会让开场文字 / 树体卡顿
+    function prefetch() {
+      if (landmarker) {
+        if (S.modelState !== 'ready') setModelState('ready', 100);
+        return Promise.resolve(true);
+      }
+      if (loadModel._p) return loadModel._p.then(() => true, () => false);
+      S.modelError = '';
+      if (S.modelState !== 'loading') setModelState('loading', 0);
+      return getAssets().then(() => true, e => {
+        if (!landmarker && !loadModel._p) {
+          S.modelError = e && e.message ? e.message : String(e);
+          setModelState('error');
+        }
+        return false;
+      });
+    }
+
+    // 后台静默预热（下载 + 初始化引擎）：不改变摄像头状态 S.status，只更新模型状态；失败也不抛到控制台
     function preload() {
       if (landmarker) {
         if (S.modelState !== 'ready') setModelState('ready', 100);
@@ -676,7 +708,7 @@
     }
 
     return {
-      init, start, stop, preload, loadModel, S, _recognise: recognise,
+      init, start, stop, preload, prefetch, loadModel, S, _recognise: recognise,
       get active() { return S.active; },
       get starting() { return starting; },
       get latency() { return S.latency; },

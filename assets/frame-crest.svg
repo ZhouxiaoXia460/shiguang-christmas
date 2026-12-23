@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 80" fill="none">
+  <defs>
+    <linearGradient id="gold" x1="14" y1="8" x2="166" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff4d2"/>
+      <stop offset=".24" stop-color="#d7ae66"/>
+      <stop offset=".5" stop-color="#f9e5b1"/>
+      <stop offset=".76" stop-color="#b48641"/>
+      <stop offset="1" stop-color="#efd091"/>
+    </linearGradient>
+    <linearGradient id="ray" x1="90" y1="3" x2="90" y2="73" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff8df"/>
+      <stop offset=".28" stop-color="#efd393"/>
+      <stop offset=".52" stop-color="#c99a4f"/>
+      <stop offset=".74" stop-color="#f6dea6"/>
+      <stop offset="1" stop-color="#a97b37"/>
+    </linearGradient>
+    <radialGradient id="gem" cx=".36" cy=".3" r=".82">
+      <stop offset="0" stop-color="#d2f1e1"/>
+      <stop offset=".4" stop-color="#4c9475"/>
+      <stop offset=".82" stop-color="#153c2d"/>
+      <stop offset="1" stop-color="#071811"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 细点星轨圆环 -->
+  <circle cx="90" cy="38" r="29" stroke="url(#gold)" stroke-opacity=".3" stroke-width=".8" stroke-dasharray="1 4.2"/>
+
+  <!-- 两侧纤细星翼与弧线 -->
+  <g stroke="url(#gold)" stroke-width="1.25" stroke-linecap="round">
+    <path d="M64 38 C54 38 46 34 39 28" opacity=".92"/>
+    <path d="M64 38 C54 38 46 42 39 48" opacity=".92"/>
+    <path d="M116 38 C126 38 134 34 141 28" opacity=".92"/>
+    <path d="M116 38 C126 38 134 42 141 48" opacity=".92"/>
+    <path d="M36 38 L18 38" opacity=".68"/>
+    <path d="M144 38 L162 38" opacity=".68"/>
+    <path d="M70 38 C60 26 48 20 35 20" opacity=".5"/>
+    <path d="M110 38 C120 26 132 20 145 20" opacity=".5"/>
+    <path d="M70 38 C60 50 48 56 35 56" opacity=".5"/>
+    <path d="M110 38 C120 50 132 56 145 56" opacity=".5"/>
+  </g>
+
+  <!-- 菱形星屑端点 -->
+  <g fill="url(#gold)">
+    <path d="M38 25.2l2.8 2.8-2.8 2.8-2.8-2.8z"/>
+    <path d="M38 47.2l2.8 2.8-2.8 2.8-2.8-2.8z"/>
+    <path d="M142 25.2l2.8 2.8-2.8 2.8-2.8-2.8z"/>
+    <path d="M142 47.2l2.8 2.8-2.8 2.8-2.8-2.8z"/>
+    <path d="M16 35l3 3-3 3-3-3z" opacity=".76"/>
+    <path d="M164 35l3 3-3 3-3-3z" opacity=".76"/>
+    <path d="M34 17l2.9 2.9-2.9 2.9-2.9-2.9z" opacity=".72"/>
+    <path d="M146 17l2.9 2.9-2.9 2.9-2.9-2.9z" opacity=".72"/>
+    <path d="M34 55l2.9 2.9-2.9 2.9-2.9-2.9z" opacity=".72"/>
+    <path d="M146 55l2.9 2.9-2.9 2.9-2.9-2.9z" opacity=".72"/>
+    <path d="M26 10.5l2 2-2 2-2-2z" opacity=".54"/>
+    <path d="M154 10.5l2 2-2 2-2-2z" opacity=".54"/>
+  </g>
+
+  <!-- 中央四芒星主饰 -->
+  <path d="M90 3C93.4 21 96.6 27.6 114 38C96.6 48.4 93.4 55 90 73C86.6 55 83.4 48.4 66 38C83.4 27.6 86.6 21 90 3Z" fill="url(#ray)"/>
+  <path d="M90 3C93.4 21 96.6 27.6 114 38C96.6 48.4 93.4 55 90 73C86.6 55 83.4 48.4 66 38C83.4 27.6 86.6 21 90 3Z" stroke="#34220c" stroke-opacity=".85" stroke-width=".9"/>
+  <path d="M90 13.5L90 62.5M76.5 38L103.5 38" stroke="#fff8e1" stroke-opacity=".62" stroke-width=".85" stroke-linecap="round"/>
+  <path d="M90 21L96 38L90 55L84 38Z" fill="#fff4d4" fill-opacity=".16"/>
+
+  <!-- 中央翡翠星核 -->
+  <circle cx="90" cy="38" r="9" stroke="#f5dda2" stroke-opacity=".36" stroke-width=".8"/>
+  <circle cx="90" cy="38" r="5.2" fill="url(#gem)" stroke="url(#gold)" stroke-width="1.6"/>
+  <circle cx="88.4" cy="36.3" r="1.2" fill="#fff7e0" fill-opacity=".92"/>
+</svg>

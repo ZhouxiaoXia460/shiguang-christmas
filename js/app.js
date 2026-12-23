@@ -7,10 +7,41 @@
   const isCompactViewport = () => window.innerWidth <= 820 || (window.innerHeight <= 500 && window.innerWidth <= 950);
   const isWeChat = () => /MicroMessenger/i.test(navigator.userAgent || '');
 
-  const DEFAULT_PHOTOS = ['photos/opt/first.webp',
-    'photos/opt/m1.webp', 'photos/opt/m2.webp', 'photos/opt/m3.webp', 'photos/opt/m4.webp', 'photos/opt/m5.webp',
-    'photos/opt/m6.webp', 'photos/opt/m7.webp', 'photos/opt/m8.webp', 'photos/opt/m9.webp', 'photos/opt/m10.webp',
-    'photos/opt/m11.webp', 'photos/opt/m12.webp', 'photos/opt/m13.webp', 'photos/opt/m14.webp'];
+  const DEFAULT_PHOTOS = [
+    'photos/opt/p01.webp', 'photos/opt/p02.webp', 'photos/opt/p03.webp', 'photos/opt/p04.webp', 'photos/opt/p05.webp', 'photos/opt/p06.webp',
+    'photos/opt/p07.webp', 'photos/opt/p08.webp', 'photos/opt/p09.webp', 'photos/opt/p10.webp', 'photos/opt/p11.webp', 'photos/opt/p12.webp',
+    'photos/opt/p13.webp', 'photos/opt/p14.webp', 'photos/opt/p15.webp', 'photos/opt/p16.webp', 'photos/opt/p17.webp', 'photos/opt/p18.webp'];
+
+  // 圆形星球 / 圆形缩略图的取景焦点（[x%, y%]，对应图片中应对准圆心的点）
+  // 缺省按横竖比例自动选择；p12 是 4:3 横图且人脸在画面最右侧，焦点右移保留眼睛，避免居中裁掉半张脸
+  const PHOTO_FOCUS = { p12: [82, 45] };
+  function photoFocus(url, w, h) {
+    const m = String(url || '').match(/\/([^/?#]+)\.(?:webp|jpg)(?:[?#]|$)/i);
+    if (m && PHOTO_FOCUS[m[1]]) return PHOTO_FOCUS[m[1]];
+    const ar = w && h ? w / h : 1;
+    if (ar < 0.70) return [50, 25];   // 9:16 / 2:3 长竖图：取景重心上移到上部，脸不被顶出圆环
+    if (ar > 1.08) return [50, 45];   // 横图：左右居中、略偏上
+    return [50, 38];                  // 3:4 / 接近方形
+  }
+
+  // 相框样式（3 款）：内置 18 张按映射分配（每款各 6 张、相邻不重复，两张横图分别为拍立得/极光），
+  // 用户自己放入的照片按序号循环分配，保证不同照片尽量呈现不同样式。
+  const FRAME_STYLE_IDS = ['gold', 'aurora', 'polaroid'];
+  const BUILTIN_FRAME_STYLES = [
+    'gold', 'aurora', 'polaroid', 'gold', 'aurora', 'polaroid',
+    'gold', 'aurora', 'polaroid', 'gold', 'aurora', 'polaroid',
+    'gold', 'aurora', 'polaroid', 'gold', 'polaroid', 'aurora'
+  ];
+  const FRAME_CRESTS = { gold: 'assets/frame-crest.svg', aurora: 'assets/frame-frost.svg' };
+  // 预加载两款冠饰，避免首次切到极光/鎏金照片时冠饰延迟出现（也便于 PWA 首屏离线缓存）
+  Object.keys(FRAME_CRESTS).forEach(k => { try { const im = new Image(); im.src = FRAME_CRESTS[k]; } catch (e) {} });
+  function frameStyleFor(i, url) {
+    const m = String(url || '').match(/(?:^|\/)p(\d{2})\.(?:webp|jpg)(?:[?#]|$)/i);
+    const n = m ? parseInt(m[1], 10) : 0;
+    if (n >= 1 && n <= BUILTIN_FRAME_STYLES.length) return BUILTIN_FRAME_STYLES[n - 1];
+    const len = FRAME_STYLE_IDS.length;
+    return FRAME_STYLE_IDS[(((i | 0) % len) + len) % len];
+  }
 
   let photos = DEFAULT_PHOTOS.slice();
   // 默认照片一律按页面同源地址展示（不受 <base> 的 CDN 重写影响），避免 jsDelivr 跳 raw.githubusercontent 时缩略图 / 相框空白
@@ -45,7 +76,7 @@
   let clearArmedAt = 0;
 
   const DEFAULTS = {
-    camScale: 135, orbs: 15, orn: 450, color: '随光',
+    camScale: 135, orbs: DEFAULT_PHOTOS.length, orn: 450, color: '随光',
     tree: 125, neb: 141, halo: 113, twinkle: 98,
     shadow: true, fire: true, ice: true, ornament: true, photoGlow: true, bells: true
   };
@@ -65,11 +96,23 @@
       num('tree', 60, 180); num('neb', 0, 200); num('halo', 0, 200); num('twinkle', 0, 200);
       if (COLOR_OPTS.includes(o.color)) out.color = o.color;
       ['shadow', 'fire', 'ice', 'ornament', 'photoGlow', 'bells'].forEach(k => { if (typeof o[k] === 'boolean') out[k] = o[k]; });
+      // 内置照片从 15 张升级为 18 张：旧存档里没动过的默认挂载数 15 自动提升为 18（只迁移一次，之后仍尊重用户手动设置）
+      if (out.orbs === 15 && DEFAULT_PHOTOS.length > 15) {
+        try {
+          if (!localStorage.getItem('xmas.orbs18.migrated')) {
+            out.orbs = Math.min(DEFAULT_PHOTOS.length, MAX_ORBS);
+            localStorage.setItem('xmas.orbs18.migrated', '1');
+          }
+        } catch (e) { out.orbs = Math.min(DEFAULT_PHOTOS.length, MAX_ORBS); }
+      }
     } catch (e) {}
     return out;
   }
   function saveSettings() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem('xmas.orbs18.migrated', '1');   // 用户主动保存过设置后，不再触发旧 15 张自动迁移
+    } catch (e) {}
   }
 
   /* ---------- 本机回忆库：放入的照片存进浏览器 IndexedDB，刷新 / 重开不丢失 ---------- */
@@ -170,6 +213,12 @@
       const b = document.createElement('button');
       b.className = 'thumb'; b.title = '看一看这张回忆';
       const img = document.createElement('img'); img.alt = '';
+      // 圆形缩略图按横竖比例 / 单张焦点自适应取景，加载成功后更新（失败回退 jpg 时也能适配）
+      const applyThumbFocus = () => {
+        const f = photoFocus(url, img.naturalWidth, img.naturalHeight);
+        img.style.objectPosition = f[0] + '% ' + f[1] + '%';
+      };
+      img.addEventListener('load', applyThumbFocus);
       setPhotoImg(img, url);
       b.appendChild(img);
       b.addEventListener('click', () => openFrame(i));
@@ -300,6 +349,29 @@
     }, delay);
   }
 
+  // 切换相框样式：只改 data-frame-style + 冠饰/铭牌内容，尺寸仍由 layoutFrame 按原图比例决定
+  let currentFrameStyle = 'gold';
+  function setFrameStyle(style) {
+    if (!FRAME_STYLE_IDS.includes(style)) style = 'gold';
+    const modal = $('#frameModal'), frame = $('#fmFrame');
+    if (modal) modal.dataset.frameStyle = style;
+    if (frame) frame.dataset.frameStyle = style;
+    const crest = $('#fmCrest');
+    if (crest) {
+      const src = FRAME_CRESTS[style];
+      if (src) {
+        if (crest.getAttribute('src') !== src) crest.setAttribute('src', src);
+        crest.style.display = '';
+      } else {
+        crest.style.display = 'none';
+      }
+    }
+    const txt = $('#fmBannerTxt');
+    if (txt) txt.textContent = style === 'polaroid' ? 'Merry Christmas' : 'MERRY CHRISTMAS';
+    currentFrameStyle = style;
+    return style;
+  }
+
   function layoutFrame(img) {
     img = img || activeImg || $('#fmImg');
     const frame = $('#fmFrame');
@@ -335,6 +407,7 @@
     const url = photos[i]; if (!url) return;
     const modal = $('#frameModal');
     const frame = $('#fmFrame');
+    const style = frameStyleFor(i, url);
     const wasOpen = !modal.classList.contains('hidden');
     // 已经在看同一张：不重复触发一次淡入淡出
     if (wasOpen && i === frameIdx && activeUrl === url) return;
@@ -366,6 +439,8 @@
     const apply = () => {
       if (applied || token !== frameToken) return;
       applied = true;
+      // 不同照片不同相框：在真正亮出这张照片时切换画框样式（切图时同步触发，颜色/留白平滑过渡）
+      setFrameStyle(style);
       // 首次打开：等图片解码完成再显示相框并弹出，避免大图解码期间先闪出一个空的小画框
       if (!wasOpen) {
         modal.classList.remove('hidden');
@@ -386,6 +461,12 @@
       nxt.classList.remove('fmOutLeft', 'fmOutRight', 'fmInLeft', 'fmInRight');
       const slide = wasOpen && dir !== 0;
       if (slide) {
+        // 切图时沿金属画框打一圈很轻的流光，给切换一个明确的视觉落点
+        frame.classList.remove('fmSwitch');
+        void frame.offsetWidth;
+        frame.classList.add('fmSwitch');
+        clearTimeout(frame._swTimer);
+        frame._swTimer = setTimeout(() => frame.classList.remove('fmSwitch'), 680);
         cur.classList.add('show');
         cur.classList.remove('fmInLeft', 'fmInRight');
         cur.classList.add(dir < 0 ? 'fmOutRight' : 'fmOutLeft');
@@ -460,6 +541,8 @@
   function closeFrame() {
     const modal = $('#frameModal');
     if (!modal) return;
+    const frame = $('#fmFrame');
+    if (frame) { clearTimeout(frame._swTimer); frame.classList.remove('fmSwitch'); }
     frameToken++;   // 取消还在预加载中的切图 / 首次开框，避免关闭后又被延迟弹出
     cancelOkRelease();
     frameOkAutoClose = false; okHeld = false;
@@ -1275,22 +1358,33 @@
         if (!HandTracker.active && !HandTracker.starting) toggleHands();
       }, 1450);
     };
-    // 手势模型后台预热：三行祝福全部落定、开始 2 秒停留时（约开场 3.5 秒）就静默下载并初始化模型，
-    // 把原本开场后干等的几秒藏进停留 / 淡出 / 星尘揭幕里；等到界面完全出现时，模型通常已就绪或只剩收尾。
+    // 手势模型后台预热拆成两步，既抢时间又不卡开场：
+    // 1) 刚进入开场（载入层开始淡出）就 prefetch 模型 / wasm / 模块脚本（纯下载，几乎不占主线程，不会延迟开场文字）；
+    // 2) 三行祝福全部落定 + 0.36s 后再 preload 初始化 wasm 引擎（复用已下载的字节，不再走网络）。
     // 预热只更新隐藏的摄像头卡片进度，不会申请摄像头权限（手机端仍由用户点击触发摄像头）。
-    // afterIntroOpening 里仍保留一次幂等兜底（跳过开场 / 开场异常时立即预热）。
+    // afterIntroOpening 仍保留幂等兜底（跳过开场 / 开场异常 / 旧缓存没有 prefetch 时立即预热）。
+    const preloadDebugSkip = () => /[?&](fast|skipintro|nopreload)=1/.test(location.search) ||
+      isWeChat() || location.protocol === 'file:' ||
+      !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia;
+    let prefetchStarted = false;
+    const prefetchHandModel = () => {
+      if (prefetchStarted) return;
+      prefetchStarted = true;
+      if (preloadDebugSkip() || !window.HandTracker) return;
+      try {
+        if (HandTracker.prefetch) HandTracker.prefetch();
+        else if (HandTracker.preload) HandTracker.preload();   // 兼容可能短暂混用的旧缓存脚本
+      } catch (e) {}
+    };
     let preloadStarted = false;
     const preloadHandModel = () => {
       if (preloadStarted) return;
       preloadStarted = true;
-      // 自动化测试的 fast / skipintro / nopreload 模式不触发预热，避免真实模型下载 / 编译影响回归测试时序
-      if (/[?&](fast|skipintro|nopreload)=1/.test(location.search)) return;
-      if (isWeChat() || location.protocol === 'file:') return;
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-      if (!window.HandTracker || !HandTracker.preload) return;
+      if (preloadDebugSkip() || !window.HandTracker || !HandTracker.preload) return;
       try { HandTracker.preload(); } catch (e) {}
     };
     const afterIntroOpening = () => {
+      prefetchHandModel();
       preloadHandModel();
       maybeAutoStartHands();
     };
@@ -1307,6 +1401,8 @@
       clearTimeout(loaderFallback);
       // 载入层即将淡出这一刻才启动开场生长动画（此前在 init 里启动会被载入层挡住大半甚至整段播完）
       try { if (Engine.playIntro) Engine.playIntro(); } catch (e) {}
+      // 刚进入开场就立即后台预下载手势模型资源：纯下载不初始化引擎，不卡开场文字、不申请摄像头、不改界面
+      prefetchHandModel();
       ld.classList.add('out');
       setTimeout(() => { try { ld.style.visibility = 'hidden'; } catch (e) {} }, 650);
 
@@ -1315,7 +1411,7 @@
         try {
           if (window.IntroOpening && window.IntroOpening.start) {
             window.IntroOpening.start({
-              // 三行祝福全部落定 → 稍等 0.36 秒（最后一道金光扫过高潮中后段）→ 后台预热手势模型；
+              // 三行祝福全部落定 → 稍等 0.36 秒（最后一道金光扫过高潮中后段）→ 复用已下载的模型初始化引擎；
               // 不申请摄像头、不改变界面，停留 / 淡出 / 揭幕全部照常进行
               onSettled: () => { setTimeout(preloadHandModel, 360); },
               onDone: afterIntroOpening

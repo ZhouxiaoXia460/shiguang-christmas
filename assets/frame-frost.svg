@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 80" fill="none">
+  <defs>
+    <linearGradient id="ice" x1="16" y1="10" x2="164" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".28" stop-color="#c8edff"/>
+      <stop offset=".52" stop-color="#86c9eb"/>
+      <stop offset=".76" stop-color="#d9f4ff"/>
+      <stop offset="1" stop-color="#6fb3d7"/>
+    </linearGradient>
+    <linearGradient id="ray" x1="90" y1="8" x2="90" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".32" stop-color="#d7f4ff"/>
+      <stop offset=".52" stop-color="#8bcbea"/>
+      <stop offset=".78" stop-color="#dff6ff"/>
+      <stop offset="1" stop-color="#67a9ce"/>
+    </linearGradient>
+    <radialGradient id="core" cx=".36" cy=".28" r=".84">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".4" stop-color="#bfeeff"/>
+      <stop offset=".82" stop-color="#5aa6cd"/>
+      <stop offset="1" stop-color="#1c587c"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 冰晶星轨 -->
+  <circle cx="90" cy="38" r="29" stroke="url(#ice)" stroke-opacity=".34" stroke-width=".8" stroke-dasharray="1 4.2"/>
+
+  <!-- 霜羽细枝 -->
+  <g stroke="url(#ice)" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66 38H38M42 38l-8-8M42 38l-8 8" opacity=".86"/>
+    <path d="M114 38h28M138 38l8-8M138 38l8 8" opacity=".86"/>
+    <path d="M72 30L52 18l-8-1M52 18l-1-7" opacity=".68"/>
+    <path d="M72 46L52 58l-8 1M52 58l-1 7" opacity=".68"/>
+    <path d="M108 30l20-12 8-1M128 18l1-7" opacity=".68"/>
+    <path d="M108 46l20 12 8 1M128 58l1 7" opacity=".68"/>
+  </g>
+
+  <!-- 冰晶星屑 -->
+  <g fill="url(#ice)">
+    <path d="M34 28l2.6 2.6-2.6 2.6-2.6-2.6z"/>
+    <path d="M34 45l2.6 2.6-2.6 2.6-2.6-2.6z"/>
+    <path d="M146 28l2.6 2.6-2.6 2.6-2.6-2.6z"/>
+    <path d="M146 45l2.6 2.6-2.6 2.6-2.6-2.6z"/>
+    <path d="M44 7l2.3 2.3L44 11.6l-2.3-2.3z" opacity=".8"/>
+    <path d="M44 65l2.3 2.3-2.3 2.3-2.3-2.3z" opacity=".8"/>
+    <path d="M136 7l2.3 2.3-2.3 2.3-2.3-2.3z" opacity=".8"/>
+    <path d="M136 65l2.3 2.3-2.3 2.3-2.3-2.3z" opacity=".8"/>
+    <path d="M25 35l3 3-3 3-3-3z" opacity=".7"/>
+    <path d="M155 35l3 3-3 3-3-3z" opacity=".7"/>
+  </g>
+
+  <!-- 六芒冰晶主饰 -->
+  <g stroke="url(#ray)" stroke-width="1.9" stroke-linecap="round">
+    <path d="M90 11V65"/>
+    <path d="M68 24L112 52"/>
+    <path d="M112 24L68 52"/>
+  </g>
+  <g stroke="url(#ice)" stroke-width="1.15" stroke-linecap="round" opacity=".9">
+    <path d="M90 18l-5-5M90 18l5-5M90 58l-5 5M90 58l5 5"/>
+    <path d="M72.5 21.5l-1-6M72.5 21.5l-6 1M107.5 21.5l1-6M107.5 21.5l6 1"/>
+    <path d="M72.5 54.5l-1 6M72.5 54.5l-6-1M107.5 54.5l1 6M107.5 54.5l6-1"/>
+  </g>
+
+  <!-- 中心冰棱晶体 -->
+  <polygon points="90,26 101,32 101,44 90,50 79,44 79,32" fill="url(#core)" stroke="#f2fcff" stroke-width="1.15"/>
+  <path d="M90 26V50M79 32l22 12M101 32L79 44" stroke="#ffffff" stroke-opacity=".34" stroke-width=".75"/>
+  <circle cx="90" cy="38" r="4.8" fill="url(#core)" stroke="#effbff" stroke-width="1.1"/>
+  <circle cx="88.4" cy="36.3" r="1.15" fill="#ffffff" opacity=".95"/>
+</svg>

@@ -229,29 +229,111 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:none;border-ra
   transition:width .25s ease;
 }
 
-/* ---------- 相框 ---------- */
-#frameModal{position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center; background:rgba(1,3,5,.38); backdrop-filter:blur(2px); animation:fadeIn .28s ease}
-.fmWrap{text-align:center; animation:fmIn .5s cubic-bezier(.2,.8,.2,1); position:relative; zoom:var(--uiScale,1)}
-.fmNav{
-  position:absolute; top:50%; transform:translateY(-50%); z-index:7;
-  width:44px; height:44px; border-radius:50%;
-  background:rgba(10,14,10,.72); border:1px solid rgba(233,200,132,.5);
-  color:#ffe9bd; font-size:26px; line-height:1; cursor:pointer;
-  transition:background .2s, box-shadow .2s, transform .2s;
+/* ---------- 相框（3 款：星河鎏金 / 极光冰晶 / 复古拍立得） ---------- */
+#frameModal{
+  --fm-bg: radial-gradient(58% 64% at 50% 45%, rgba(33,46,40,.34), rgba(4,8,9,.68) 52%, rgba(1,3,4,.92) 100%);
+  --fm-halo: rgba(233,200,132,.16);
+  --fm-halo-mid: rgba(233,200,132,.055);
+  --fm-ctrl-bg: radial-gradient(circle at 36% 28%, rgba(35,45,37,.9), rgba(6,11,9,.94));
+  --fm-ctrl-bg-hover: radial-gradient(circle at 36% 28%, rgba(70,68,48,.95), rgba(20,24,18,.96));
+  --fm-ctrl-border: rgba(233,200,132,.5);
+  --fm-ctrl-border-hover: #ffe9bd;
+  --fm-ctrl-color: #f7e3b7;
+  --fm-ctrl-ring: rgba(6,8,7,.35);
+  --fm-ctrl-glow: rgba(233,200,132,.36);
+  --fm-ctrl-highlight: rgba(255,246,220,.18);
+  --fm-ctrl-highlight-hover: rgba(255,246,220,.26);
+  --fm-close-bg: radial-gradient(circle at 36% 30%, rgba(43,51,42,.94), rgba(7,11,9,.96));
+  --fm-close-bg-hover: radial-gradient(circle at 36% 30%, rgba(66,64,45,.96), rgba(16,20,15,.98));
+  --fm-close-ring: rgba(8,10,8,.5);
+  --fm-switch-glow: rgba(255,224,148,.42);
+  --fm-switch-inner: rgba(255,232,178,.12);
+  --fm-switch-zero: rgba(255,230,166,0);
+  position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center;
+  background:var(--fm-bg);
+  backdrop-filter:blur(7px) saturate(.82); -webkit-backdrop-filter:blur(7px) saturate(.82);
+  animation:fadeIn .28s ease;
 }
-.fmNav.prev{left:-66px}
-.fmNav.next{right:-66px}
-.fmNav:hover{background:rgba(233,200,132,.22); box-shadow:0 0 18px rgba(233,200,132,.4); transform:translateY(-50%) scale(1.08)}
-.fmPop{animation:fmPop .5s cubic-bezier(.2,.9,.25,1.12)}
-@keyframes fmPop{from{opacity:0; transform:scale(.88) translateY(18px)} to{opacity:1; transform:none}}
-.fmPhoto img.fmOutLeft{animation:fmOutL .3s cubic-bezier(.4,0,.7,.4) forwards}
-.fmPhoto img.fmOutRight{animation:fmOutR .3s cubic-bezier(.4,0,.7,.4) forwards}
-.fmPhoto img.fmInRight{animation:fmInR .32s cubic-bezier(.2,.8,.2,1) both}
-.fmPhoto img.fmInLeft{animation:fmInL .32s cubic-bezier(.2,.8,.2,1) both}
-@keyframes fmOutL{to{opacity:0; transform:translateX(-28px) scale(.97)}}
-@keyframes fmOutR{to{opacity:0; transform:translateX(28px) scale(.97)}}
-@keyframes fmInR{from{opacity:0; transform:translateX(30px) scale(.98)} to{opacity:1; transform:none}}
-@keyframes fmInL{from{opacity:0; transform:translateX(-30px) scale(.98)} to{opacity:1; transform:none}}
+#frameModal[data-frame-style="aurora"]{
+  --fm-bg: radial-gradient(58% 64% at 50% 45%, rgba(24,56,80,.4), rgba(4,11,20,.76) 52%, rgba(1,3,9,.94) 100%);
+  --fm-halo: rgba(111,196,240,.24);
+  --fm-halo-mid: rgba(112,177,235,.085);
+  --fm-ctrl-bg: radial-gradient(circle at 36% 28%, rgba(29,55,68,.9), rgba(5,15,22,.95));
+  --fm-ctrl-bg-hover: radial-gradient(circle at 36% 28%, rgba(44,84,104,.94), rgba(9,26,38,.97));
+  --fm-ctrl-border: rgba(162,216,244,.55);
+  --fm-ctrl-border-hover: #e8f9ff;
+  --fm-ctrl-color: #e6f7ff;
+  --fm-ctrl-ring: rgba(4,12,18,.4);
+  --fm-ctrl-glow: rgba(104,192,240,.4);
+  --fm-ctrl-highlight: rgba(235,250,255,.2);
+  --fm-ctrl-highlight-hover: rgba(235,250,255,.3);
+  --fm-close-bg: radial-gradient(circle at 36% 30%, rgba(35,64,78,.94), rgba(5,15,22,.96));
+  --fm-close-bg-hover: radial-gradient(circle at 36% 30%, rgba(52,92,110,.96), rgba(9,26,38,.98));
+  --fm-close-ring: rgba(4,12,18,.55);
+  --fm-switch-glow: rgba(130,209,248,.46);
+  --fm-switch-inner: rgba(175,229,255,.15);
+  --fm-switch-zero: rgba(130,209,248,0);
+}
+#frameModal[data-frame-style="polaroid"]{
+  --fm-bg: radial-gradient(58% 64% at 50% 45%, rgba(78,58,40,.34), rgba(14,10,7,.74) 52%, rgba(4,3,2,.94) 100%);
+  --fm-halo: rgba(241,204,150,.18);
+  --fm-halo-mid: rgba(241,204,150,.06);
+  --fm-ctrl-bg: radial-gradient(circle at 36% 28%, rgba(78,62,44,.92), rgba(20,14,9,.95));
+  --fm-ctrl-bg-hover: radial-gradient(circle at 36% 28%, rgba(102,80,54,.96), rgba(28,19,11,.98));
+  --fm-ctrl-border: rgba(228,188,132,.58);
+  --fm-ctrl-border-hover: #fff0cf;
+  --fm-ctrl-color: #f8e6c4;
+  --fm-ctrl-ring: rgba(12,8,5,.42);
+  --fm-ctrl-glow: rgba(236,194,128,.38);
+  --fm-ctrl-highlight: rgba(255,240,212,.2);
+  --fm-ctrl-highlight-hover: rgba(255,240,212,.3);
+  --fm-close-bg: radial-gradient(circle at 36% 30%, rgba(72,57,40,.94), rgba(20,14,9,.96));
+  --fm-close-bg-hover: radial-gradient(circle at 36% 30%, rgba(94,74,51,.96), rgba(28,19,11,.98));
+  --fm-close-ring: rgba(12,8,5,.55);
+  --fm-switch-glow: rgba(255,214,156,.3);
+  --fm-switch-inner: rgba(255,230,190,.08);
+  --fm-switch-zero: rgba(255,214,156,0);
+}
+#frameModal::before{
+  content:""; position:absolute; left:50%; top:45%; width:min(82vw,860px); aspect-ratio:1;
+  transform:translate(-50%,-50%); border-radius:50%; pointer-events:none; z-index:0;
+  background:radial-gradient(circle, var(--fm-halo) 0%, var(--fm-halo-mid) 37%, transparent 68%);
+}
+#frameModal::after{
+  content:""; position:absolute; inset:0; pointer-events:none; z-index:0; opacity:.55;
+  background:
+    radial-gradient(1.2px 1.2px at 18% 22%, rgba(255,241,204,.8), transparent 60%),
+    radial-gradient(1px 1px at 82% 18%, rgba(255,241,204,.65), transparent 60%),
+    radial-gradient(1.2px 1.2px at 74% 78%, rgba(255,241,204,.55), transparent 60%),
+    radial-gradient(1px 1px at 24% 74%, rgba(255,241,204,.5), transparent 60%);
+}
+.fmWrap{text-align:center; animation:fmIn .5s cubic-bezier(.2,.8,.2,1); position:relative; z-index:1; zoom:var(--uiScale,1)}
+.fmNav{
+  position:absolute; top:50%; transform:translateY(-50%); z-index:8;
+  width:46px; height:46px; border-radius:50%; padding:0;
+  display:flex; align-items:center; justify-content:center;
+  background:var(--fm-ctrl-bg);
+  border:1px solid var(--fm-ctrl-border);
+  color:var(--fm-ctrl-color); cursor:pointer;
+  box-shadow:0 10px 26px rgba(0,0,0,.55), inset 0 1px 0 var(--fm-ctrl-highlight), 0 0 0 3px var(--fm-ctrl-ring);
+  backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+  transition:background .25s, box-shadow .25s, transform .2s, border-color .25s, color .25s;
+}
+.fmNav svg{width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
+.fmNav.prev{left:-76px}
+.fmNav.next{right:-76px}
+.fmNav:hover{background:var(--fm-ctrl-bg-hover); border-color:var(--fm-ctrl-border-hover); box-shadow:0 12px 30px rgba(0,0,0,.6), inset 0 1px 0 var(--fm-ctrl-highlight-hover), 0 0 22px var(--fm-ctrl-glow); transform:translateY(-50%) scale(1.07)}
+.fmNav:active{transform:translateY(-50%) scale(.96)}
+.fmPop{animation:fmPop .56s cubic-bezier(.18,.9,.25,1.08)}
+@keyframes fmPop{from{opacity:0; transform:scale(.9) translateY(16px)} to{opacity:1; transform:none}}
+.fmPhoto img.fmOutLeft{animation:fmOutL .34s cubic-bezier(.4,0,.7,.4) forwards}
+.fmPhoto img.fmOutRight{animation:fmOutR .34s cubic-bezier(.4,0,.7,.4) forwards}
+.fmPhoto img.fmInRight{animation:fmInR .36s cubic-bezier(.22,.8,.26,1) both}
+.fmPhoto img.fmInLeft{animation:fmInL .36s cubic-bezier(.22,.8,.26,1) both}
+@keyframes fmOutL{to{opacity:0; transform:translateX(-5%) scale(.985)}}
+@keyframes fmOutR{to{opacity:0; transform:translateX(5%) scale(.985)}}
+@keyframes fmInR{from{opacity:0; transform:translateX(5.5%) scale(1.03)} to{opacity:1; transform:none}}
+@keyframes fmInL{from{opacity:0; transform:translateX(-5.5%) scale(1.03)} to{opacity:1; transform:none}}
 
 /* ---------- 手势速查（常驻） ---------- */
 #gestureHints{
@@ -272,45 +354,144 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:none;border-ra
   box-shadow:0 0 16px rgba(233,200,132,.5); transform:scale(1.1);
 }
 .fmFrame{
-  position:relative; padding:11px; box-sizing:content-box;
-  transition:width .32s cubic-bezier(.2,.8,.2,1), height .32s cubic-bezier(.2,.8,.2,1);
-  background:#f4ecd8;
-  border:2px solid #e3c07c;
-  border-radius:2px;
+  --fmPad:13px; --fmPadB:13px;
+  position:relative; padding:var(--fmPad) var(--fmPad) var(--fmPadB); box-sizing:content-box;
+  transition:width .36s cubic-bezier(.2,.8,.2,1), height .36s cubic-bezier(.2,.8,.2,1), padding .36s cubic-bezier(.2,.8,.2,1), box-shadow .36s ease, border-radius .36s ease;
+  border:1px solid #1c1309; border-radius:3px;
+  background:
+    linear-gradient(135deg, rgba(255,250,232,.5) 0%, rgba(255,250,232,0) 20%, rgba(255,255,255,0) 62%, rgba(255,244,214,.28) 100%),
+    linear-gradient(90deg, #6e4c1d 0%, #d9b16d 10%, #956829 23%, #f5dda5 38%, #b38540 50%, #f7e3b4 62%, #9f712e 78%, #e6c07c 90%, #694617 100%);
   box-shadow:
-    0 0 0 2px #120d05, 0 0 0 4px #c9a45a, 0 0 0 8px #171006,
-    0 0 0 9px rgba(200,160,90,.45),
-    0 26px 80px rgba(0,0,0,.9), 0 0 70px rgba(233,200,132,.22);
+    inset 0 0 0 1px rgba(255,247,219,.62),
+    inset 0 0 0 4px rgba(54,35,11,.34),
+    inset 0 0 0 5px rgba(255,235,186,.4),
+    inset 0 0 0 12px rgba(27,18,8,.28),
+    0 0 0 1px rgba(255,233,180,.42),
+    0 0 0 5px #090a09,
+    0 0 0 6px rgba(209,172,102,.42),
+    0 24px 64px rgba(0,0,0,.84),
+    0 0 90px rgba(233,200,132,.14);
 }
-.fmFrame::before{content:""; position:absolute; inset:3px; border:1px solid rgba(140,104,44,.75); pointer-events:none; z-index:2}
-.fmFrame::after{content:""; position:absolute; inset:6px; border:2px dotted rgba(160,120,56,.45); pointer-events:none; z-index:2}
-.fmPhoto{position:absolute; top:11px; right:11px; bottom:11px; left:11px; overflow:hidden; background:#0a0805}
+.fmFrame::before{content:""; position:absolute; inset:4px; border:1px solid rgba(255,246,214,.52); box-shadow:0 0 0 1px rgba(47,30,9,.42); border-radius:2px; pointer-events:none; z-index:3}
+.fmFrame::after{content:""; position:absolute; inset:-8px; border-radius:6px; pointer-events:none; z-index:2; opacity:0}
+.fmSwitch::after{animation:fmSwitch .64s cubic-bezier(.2,.8,.2,1)}
+@keyframes fmSwitch{0%{opacity:0; box-shadow:0 0 0 var(--fm-switch-zero)} 34%{opacity:1; box-shadow:0 0 36px 2px var(--fm-switch-glow), inset 0 0 18px var(--fm-switch-inner)} 100%{opacity:0; box-shadow:0 0 0 var(--fm-switch-zero)}}
+.fmPhoto{position:absolute; top:var(--fmPad); right:var(--fmPad); bottom:var(--fmPadB); left:var(--fmPad); overflow:hidden; background:#060504; border-radius:1px; box-shadow:0 0 0 1px rgba(12,9,5,.95), 0 0 0 2px rgba(231,196,130,.32), inset 0 0 22px rgba(0,0,0,.28); transition:top .36s cubic-bezier(.2,.8,.2,1), right .36s cubic-bezier(.2,.8,.2,1), bottom .36s cubic-bezier(.2,.8,.2,1), left .36s cubic-bezier(.2,.8,.2,1), box-shadow .36s ease}
+.fmPhoto::after{content:""; position:absolute; inset:0; z-index:4; pointer-events:none; box-shadow:inset 0 0 0 1px rgba(255,240,204,.28)}
 /* 用长写定位兼容旧版 iOS Safari / Android WebView；object-fit:contain 保证原图完整显示、绝不自动裁剪 */
 .fmPhoto img{position:absolute; top:0; right:0; bottom:0; left:0; width:100%; height:100%; object-fit:contain; object-position:center; display:block; opacity:0; will-change:transform,opacity}
 .fmPhoto img.show{opacity:1}
-.fmBowImg{position:absolute; width:96px; top:-38px; z-index:5; filter:drop-shadow(0 5px 8px rgba(0,0,0,.55)); pointer-events:none}
-.fmBowImg.left{left:-30px; transform:rotate(-14deg)}
-.fmBowImg.right{right:-30px; transform:scaleX(-1) rotate(-14deg)}
-.fmCornerImg{position:absolute; width:58px; bottom:-30px; z-index:5; filter:drop-shadow(0 4px 7px rgba(0,0,0,.55)); pointer-events:none}
-.fmCornerImg.left{left:-22px; transform:rotate(-8deg)}
-.fmCornerImg.right{right:-22px; transform:scaleX(-1) rotate(-8deg)}
+.fmCornerMark{position:absolute; width:12px; height:12px; z-index:5; pointer-events:none; opacity:.92}
+.fmCornerMark::before{content:""; position:absolute; inset:0; border-top:1px solid rgba(255,246,218,.86); border-left:1px solid rgba(255,246,218,.86)}
+.fmCornerMark::after{content:""; position:absolute; left:2.5px; top:2.5px; width:3px; height:3px; transform:rotate(45deg); background:#fff0c8; box-shadow:0 0 5px rgba(255,226,150,.72)}
+.fmCornerMark.tl{top:4px; left:4px}
+.fmCornerMark.tr{top:4px; right:4px; transform:scaleX(-1)}
+.fmCornerMark.bl{bottom:4px; left:4px; transform:scaleY(-1)}
+.fmCornerMark.br{bottom:4px; right:4px; transform:scale(-1)}
+.fmCrest{position:absolute; left:50%; top:-38px; width:122px; height:auto; transform:translateX(-50%); z-index:6; pointer-events:none; filter:drop-shadow(0 4px 7px rgba(0,0,0,.72)) drop-shadow(0 0 12px rgba(236,200,125,.34))}
+.fmPop .fmCrest{animation:fmCrestIn .78s cubic-bezier(.16,.9,.25,1.12) both}
+@keyframes fmCrestIn{from{opacity:0; transform:translateX(-50%) translateY(9px) scale(.72)} to{opacity:1; transform:translateX(-50%) translateY(0) scale(1)}}
+.fmTape{display:none}
 .fmBanner{
-  position:absolute; left:50%; bottom:-9px; transform:translateX(-50%);
-  display:flex; align-items:center; gap:7px; padding:3px 13px;
-  background:linear-gradient(180deg,#f7e6b6,#d9b268 60%,#a97f38);
-  border:1px solid #6f4f1d; border-radius:2px; z-index:6;
-  box-shadow:0 2px 6px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,248,220,.8);
-  color:#3b2408; font-family:Georgia,serif; font-size:8px; letter-spacing:2.4px; white-space:nowrap;
+  position:absolute; left:50%; bottom:-11px; transform:translateX(-50%);
+  display:flex; align-items:center; gap:8px; padding:4px 20px;
+  background:linear-gradient(180deg,#182b24 0%,#0a1612 54%,#050e0b 100%);
+  border:1px solid #b48a4d; border-radius:2px; z-index:7;
+  box-shadow:inset 0 1px 0 rgba(255,244,214,.2), inset 0 0 0 2px rgba(8,14,11,.92), inset 0 0 0 3px rgba(201,164,90,.34), 0 4px 14px rgba(0,0,0,.78), 0 0 18px rgba(233,200,132,.12);
+  color:#f2dcab; font-family:Georgia,serif; font-size:8px; letter-spacing:2.6px; white-space:nowrap; text-shadow:0 1px 1px rgba(0,0,0,.9);
 }
-.fmBanner i{font-style:normal; font-size:6px; opacity:.75}
+.fmBannerStar{font-size:6px; color:#e8c681; opacity:.9; line-height:1}
+.fmBannerTxt{padding-top:1px}
+.fmBannerWing{width:22px; height:1px; background:linear-gradient(90deg, rgba(216,180,117,0), #d8b475)}
+.fmBannerWing.r{transform:scaleX(-1)}
 .fmClose{
-  position:absolute; top:17px; right:17px; z-index:7; width:26px; height:26px; border-radius:50%;
-  background:rgba(246,239,221,.92); border:1px solid #c9a45a; color:#6f4f1d;
-  font-size:12px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center;
-  box-shadow:0 2px 8px rgba(0,0,0,.5);
+  position:absolute; top:-15px; right:-15px; z-index:9; width:34px; height:34px; padding:0; border-radius:50%;
+  display:flex; align-items:center; justify-content:center;
+  background:var(--fm-close-bg);
+  border:1px solid var(--fm-ctrl-border); color:var(--fm-ctrl-color); cursor:pointer;
+  box-shadow:0 4px 16px rgba(0,0,0,.68), inset 0 1px 0 var(--fm-ctrl-highlight), 0 0 0 3px var(--fm-close-ring);
+  backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); transition:transform .22s, background .25s, box-shadow .25s, border-color .25s, color .25s;
 }
-.fmClose:hover{background:#fff8e6}
-.fmTip{margin:20px 0 0; font-size:10px; letter-spacing:2px; color:rgba(233,200,132,.45)}
+.fmClose svg{width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round}
+.fmClose:hover{transform:rotate(90deg) scale(1.06); background:var(--fm-close-bg-hover); border-color:var(--fm-ctrl-border-hover); box-shadow:0 6px 20px rgba(0,0,0,.7), 0 0 18px var(--fm-ctrl-glow)}
+
+/* --- 样式 2：极光冰晶（冷色玻璃 + 银蓝金属倒角） --- */
+.fmFrame[data-frame-style="aurora"]{
+  --fmPad:11px; --fmPadB:11px;
+  border:1px solid rgba(208,239,255,.76); border-radius:4px;
+  background:
+    linear-gradient(135deg, rgba(255,255,255,.55) 0%, rgba(255,255,255,.08) 22%, rgba(8,22,32,.24) 52%, rgba(186,228,255,.22) 78%, rgba(255,255,255,.42) 100%),
+    linear-gradient(90deg, #466f87 0%, #c7e7f8 11%, #7fadc6 23%, #eefaff 38%, #8bb9d1 52%, #e1f5ff 66%, #6c9cb7 80%, #c4e5f6 91%, #426a81 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.72),
+    inset 0 0 0 4px rgba(13,39,55,.32),
+    inset 0 0 0 5px rgba(193,233,255,.48),
+    inset 0 0 0 11px rgba(7,24,35,.28),
+    0 0 0 1px rgba(185,230,255,.55),
+    0 0 0 5px rgba(5,15,23,.86),
+    0 0 0 6px rgba(139,204,236,.42),
+    0 24px 64px rgba(0,0,0,.82),
+    0 0 86px rgba(107,190,236,.22);
+}
+.fmFrame[data-frame-style="aurora"]::before{border-color:rgba(223,246,255,.62); box-shadow:0 0 0 1px rgba(13,42,58,.45), 0 0 16px rgba(144,217,255,.12)}
+.fmFrame[data-frame-style="aurora"] .fmPhoto{box-shadow:0 0 0 1px rgba(5,18,27,.92), 0 0 0 2px rgba(187,230,255,.34), inset 0 0 22px rgba(0,0,0,.28)}
+.fmFrame[data-frame-style="aurora"] .fmPhoto::after{box-shadow:inset 0 0 0 1px rgba(220,246,255,.32)}
+.fmFrame[data-frame-style="aurora"] .fmCornerMark::before{border-color:rgba(225,247,255,.9)}
+.fmFrame[data-frame-style="aurora"] .fmCornerMark::after{background:#e7f8ff; box-shadow:0 0 6px rgba(144,217,255,.85)}
+.fmFrame[data-frame-style="aurora"] .fmCrest{filter:drop-shadow(0 4px 7px rgba(0,0,0,.68)) drop-shadow(0 0 14px rgba(119,198,240,.48))}
+.fmFrame[data-frame-style="aurora"] .fmBanner{
+  background:linear-gradient(180deg, rgba(20,44,60,.86), rgba(6,16,25,.92));
+  border-color:#aad9f2; color:#e4f6ff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22), inset 0 0 0 2px rgba(6,16,24,.9), inset 0 0 0 3px rgba(159,212,240,.3), 0 4px 14px rgba(0,0,0,.75), 0 0 20px rgba(112,187,230,.16);
+}
+.fmFrame[data-frame-style="aurora"] .fmBannerStar{color:#b9e4fb}
+.fmFrame[data-frame-style="aurora"] .fmBannerWing{background:linear-gradient(90deg, rgba(160,212,238,0), #a9d9f2)}
+
+/* --- 样式 3：复古拍立得（暖纸相纸 + 单条和纸胶带） --- */
+.fmFrame[data-frame-style="polaroid"]{
+  --fmPad:12px; --fmPadB:46px;
+  border:1px solid rgba(255,255,255,.58); border-radius:3px;
+  background:
+    radial-gradient(120% 80% at 20% 0%, rgba(255,255,255,.55), transparent 55%),
+    repeating-linear-gradient(0deg, rgba(120,90,50,.026) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #fbf5e8 0%, #f2e8d4 58%, #e9dcc4 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.78),
+    inset 0 0 0 2px rgba(142,112,68,.16),
+    inset 0 -18px 26px rgba(121,92,52,.08),
+    0 24px 64px rgba(0,0,0,.82),
+    0 4px 12px rgba(0,0,0,.35);
+}
+.fmFrame[data-frame-style="polaroid"]::before{
+  inset:0; border:1px solid rgba(255,255,255,.42); border-radius:2px;
+  box-shadow:none; background:none; z-index:3;
+}
+.fmFrame[data-frame-style="polaroid"] .fmPhoto{
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.5), 0 1px 2px rgba(80,60,35,.28);
+  background:#0b0906;
+}
+.fmFrame[data-frame-style="polaroid"] .fmPhoto::after{box-shadow:inset 0 0 0 1px rgba(40,30,18,.26)}
+.fmFrame[data-frame-style="polaroid"] .fmCornerMark{display:none}
+.fmFrame[data-frame-style="polaroid"] .fmCrest{display:none}
+.fmFrame[data-frame-style="polaroid"] .fmTape{
+  display:block; position:absolute; left:50%; top:-17px; width:108px; height:30px; z-index:7; pointer-events:none;
+  transform:translateX(-50%) rotate(-2.2deg);
+  background:
+    radial-gradient(circle, rgba(150,114,66,.22) 1px, transparent 1.2px) 0 0 / 9px 9px,
+    linear-gradient(180deg, rgba(248,237,212,.9), rgba(224,201,160,.82));
+  clip-path:polygon(0 18%, 6% 4%, 12% 16%, 18% 4%, 24% 16%, 30% 4%, 36% 16%, 42% 4%, 48% 16%, 54% 4%, 60% 16%, 66% 4%, 72% 16%, 78% 4%, 84% 16%, 90% 4%, 96% 16%, 100% 6%, 100% 86%, 94% 96%, 88% 84%, 82% 96%, 76% 84%, 70% 96%, 64% 84%, 58% 96%, 52% 84%, 46% 96%, 40% 84%, 34% 96%, 28% 84%, 22% 96%, 16% 84%, 10% 96%, 4% 84%, 0 92%);
+  opacity:.96; filter:drop-shadow(0 3px 4px rgba(0,0,0,.38));
+}
+.fmFrame[data-frame-style="polaroid"] .fmBanner{
+  bottom:10px; padding:0; gap:0;
+  background:none; border:none; box-shadow:none;
+  color:#513b27; font-family:Georgia,serif; font-style:italic; font-weight:600;
+  font-size:13px; letter-spacing:1.5px; text-shadow:0 1px 0 rgba(255,255,255,.55);
+}
+.fmFrame[data-frame-style="polaroid"] .fmBannerStar,
+.fmFrame[data-frame-style="polaroid"] .fmBannerWing{display:none}
+.fmTip{margin:20px 0 0; font-size:10px; letter-spacing:2px; color:rgba(233,200,132,.5)}
+#fmCount{color:rgba(247,226,182,.82); letter-spacing:1.8px}
 .fmGest{display:flex; flex-wrap:wrap; justify-content:center; gap:9px; margin-top:12px}
 .fmGest span{
   display:flex; align-items:center; gap:6px; padding:6px 13px; border-radius:999px;
@@ -362,6 +543,11 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:none;border-ra
   opacity:0; pointer-events:none; transition:.3s; backdrop-filter:blur(8px); white-space:nowrap;
 }
 #toast.on{opacity:1; transform:translateX(-50%) translateY(0)}
+/* 相框/手势速查打开时提示改到顶部，避免盖住相框底部铭牌与控制按钮 */
+#frameModal:not(.hidden) ~ #toast, #guideModal:not(.hidden) ~ #toast{
+  bottom:auto; top:calc(var(--sat, 0px) + 14px); transform:translateX(-50%) translateY(-8px);
+}
+#frameModal:not(.hidden) ~ #toast.on, #guideModal:not(.hidden) ~ #toast.on{ transform:translateX(-50%) translateY(0) }
 
 @keyframes ldPulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.15);opacity:1}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
@@ -596,23 +782,25 @@ body.uiHidden #ui > *{pointer-events:none !important}
   /* 手机端相框宽度小于下方提示文字宽度：让相框在 wrap 内居中，而不是被块级默认靠左 */
   #frameModal .fmFrame{ margin-left:auto; margin-right:auto; }
   #frameModal .fmNav{
-    width:44px; height:44px; font-size:24px; background:rgba(10,14,10,.64);
-    backdrop-filter:blur(8px); border-radius:50%;
+    width:44px; height:44px; padding:0;
+    background:var(--fm-ctrl-bg);
+    backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); border-radius:50%;
   }
+  #frameModal .fmNav svg{ width:18px; height:18px; }
   #frameModal .fmNav.prev{ left:calc(var(--sal) + 6px); }
   #frameModal .fmNav.next{ right:calc(var(--sar) + 6px); }
-  #frameModal .fmBowImg{ width:62px; top:-24px; }
-  #frameModal .fmBowImg.left{ left:-14px; }
-  #frameModal .fmBowImg.right{ right:-14px; }
-  #frameModal .fmCornerImg{ width:40px; bottom:-21px; }
-  #frameModal .fmCornerImg.left{ left:-12px; }
-  #frameModal .fmCornerImg.right{ right:-12px; }
-  #frameModal .fmBanner{ bottom:-8px; padding:2px 9px; font-size:7.5px; letter-spacing:1.8px; gap:5px; }
+  #frameModal .fmCrest{ width:92px; top:-29px; }
+  #frameModal .fmBanner{ bottom:-9px; padding:3px 13px; font-size:7px; letter-spacing:2px; gap:6px; }
+  #frameModal .fmBannerWing{ width:14px; }
+  /* 拍立得样式：保留相纸底部留白里的手写体铭牌，不跟随通用铭牌贴边 */
+  #frameModal .fmFrame[data-frame-style="polaroid"]{ --fmPad:11px; --fmPadB:42px; }
+  #frameModal .fmFrame[data-frame-style="polaroid"] .fmBanner{ bottom:8px; padding:0; font-size:12px; letter-spacing:1.1px; gap:0; }
+  #frameModal .fmFrame[data-frame-style="polaroid"] .fmTape{ width:92px; height:26px; top:-15px; }
   #frameModal .fmClose{
-    top:10px; right:10px; width:40px; height:40px; min-width:40px; min-height:40px;
-    display:flex; align-items:center; justify-content:center; font-size:17px;
-    background:rgba(8,12,10,.68); backdrop-filter:blur(8px);
+    top:-15px; right:-13px; width:38px; height:38px; min-width:38px; min-height:38px;
+    padding:0; display:flex; align-items:center; justify-content:center;
   }
+  #frameModal .fmClose svg{ width:14px; height:14px; }
   #frameModal .fmTip{ margin-top:22px; font-size:11px; letter-spacing:1px; padding:0 12px; line-height:1.65; }
   #frameModal .fmKeyHint, #guideModal .gdKeys{ display:none; }
   #frameModal .fmSwipeHint{ display:inline; }
@@ -702,10 +890,14 @@ body.uiHidden #ui > *{pointer-events:none !important}
   #toast{ bottom:calc(var(--sab) + 110px); font-size:11px; padding:7px 14px; }
 
   #frameModal .fmWrap{ max-height:calc(100vh - 8px); }
-  #frameModal .fmNav{ width:40px; height:40px; font-size:22px; }
-  #frameModal .fmClose{ width:36px; height:36px; min-width:36px; min-height:36px; top:8px; right:8px; font-size:15px; }
-  #frameModal .fmBowImg{ width:48px; top:-18px; }
-  #frameModal .fmCornerImg{ width:32px; bottom:-16px; }
+  #frameModal .fmNav{ width:40px; height:40px; }
+  #frameModal .fmNav svg{ width:16px; height:16px; }
+  #frameModal .fmClose{ width:36px; height:36px; min-width:36px; min-height:36px; top:-13px; right:-12px; }
+  #frameModal .fmCrest{ width:68px; top:-22px; }
+  #frameModal .fmBanner{ bottom:-8px; padding:2px 10px; font-size:6.8px; letter-spacing:1.8px; gap:5px; }
+  #frameModal .fmFrame[data-frame-style="polaroid"]{ --fmPad:10px; --fmPadB:36px; }
+  #frameModal .fmFrame[data-frame-style="polaroid"] .fmBanner{ bottom:6px; padding:0; font-size:10px; letter-spacing:.9px; gap:0; }
+  #frameModal .fmFrame[data-frame-style="polaroid"] .fmTape{ width:78px; height:22px; top:-13px; }
   #frameModal .fmTip{ margin-top:14px; font-size:10px; }
   #frameModal .fmGest{ margin-top:6px; gap:5px; }
   #frameModal .fmGest span{ padding:5px 9px; font-size:10px; min-height:30px; }
