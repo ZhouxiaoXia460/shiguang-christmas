@@ -1,5 +1,5 @@
 /* 拾光圣诞 · 照片直接放入入口
-   整页拖拽 / Ctrl+V 粘贴 / 缩略图 “+” / 右下角悬浮按钮
+   整页拖拽 / Ctrl+V 粘贴 / 右下角悬浮按钮
    统一复用 #fileInput 的 change 流程（app.js 内已有完整导入逻辑） */
 (function () {
   'use strict';
@@ -43,7 +43,7 @@
       files.forEach(function (f) { dt.items.add(f); });
       input.files = dt.files;
     } catch (err) {
-      toast('这个浏览器不支持直接放入，请点“+ 放入我的照片”选择');
+      toast('这个浏览器不支持直接放入，请点右下角「＋ 放入照片」选择');
       return;
     }
 
@@ -163,35 +163,6 @@
     }
   });
 
-  /* ---------------- 缩略图 “+” 圆点 ---------------- */
-
-  var thumbsObserver = null;
-
-  function ensurePlus() {
-    var thumbs = document.getElementById('thumbs');
-    if (!thumbs) return;
-
-    if (!thumbsObserver || thumbsObserver._target !== thumbs) {
-      if (thumbsObserver) thumbsObserver.disconnect();
-      thumbsObserver = new MutationObserver(function () { ensurePlus(); });
-      thumbsObserver._target = thumbs;
-      thumbsObserver.observe(thumbs, { childList: true });
-    }
-
-    if (thumbs.querySelector('.thumb-add')) return;
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'thumb-add';
-    b.title = '放入照片（也可以直接拖到页面任意位置，或 Ctrl+V 粘贴）';
-    b.innerHTML = '<span>＋</span>';
-    b.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      openPicker();
-    });
-    thumbs.insertBefore(b, thumbs.firstChild);
-  }
-
   /* ---------------- 右下角悬浮入口 ---------------- */
 
   function ensureFab() {
@@ -213,9 +184,7 @@
 
   function boot() {
     buildOverlay();
-    ensurePlus();
     ensureFab();
-    setInterval(function () { ensurePlus(); ensureFab(); }, 1500);
   }
 
   if (document.readyState === 'loading') {

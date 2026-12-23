@@ -31,10 +31,108 @@
 <script>
   // GitHub Pages 在国内直连很慢：自动把 CSS / JS / 照片 / 模型切到 jsDelivr CDN（同一仓库的固定提交，避免 @main 缓存旧资源），本地与其他托管保持相对路径
   (function () {
-    if (/(^|\.)github\.io$/i.test(location.hostname)) {
-      var b = document.getElementById('assetBase');
-      if (b) b.href = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@c9c41cd8f7253a494c7ff18a33ca1db07431c319/';
+    var baseEl = document.getElementById('assetBase');
+    var localBase = new URL('./', location.href).href;
+    // 固定提交（每次部署更新）：GitHub Pages 访问时自动生效；?netcdn=1 可在本地预览时调试 CDN / 镜像链路
+    var PIN = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@c9c41cd8f7253a494c7ff18a33ca1db07431c319/';
+    var isGH = /(^|\.)github\.io$/i.test(location.hostname);
+    var forceCDN = /[?&]netcdn=1/.test(location.search);
+    if (isGH && baseEl) baseEl.href = PIN;
+    var pin = (isGH || forceCDN) ? PIN : (baseEl ? baseEl.href : localBase);
+    var m = pin.match(/^https?:\/\/(?:cdn|fastly|gcore|testingcf)\.jsdelivr\.net\/gh\/([^\/]+\/[^@\/]+)@([0-9a-f]{7,40})\//i);
+    var libsBases = [pin], photoBases = [localBase];
+    if (m) {
+      var repo = m[1], sha = m[2];
+      var cdn = function (host) { return 'https://' + host + '/gh/' + repo + '@' + sha + '/'; };
+      // libs：cdn 为主，其余 jsDelivr 节点作为备用 / 并行镜像（hands.js 内做“先到先用”的下载对冲）
+      libsBases = [pin, cdn('testingcf.jsdelivr.net'), cdn('gcore.jsdelivr.net'), cdn('fastly.jsdelivr.net'), localBase];
+      // 照片：cdn/fastly 对仓库里的 webp 会 301 到国内常连不上的 raw.githubusercontent；
+      // testingcf / gcore 可直接返回 200，GitHub Pages 同源只作为最后兜底
+      photoBases = [cdn('testingcf.jsdelivr.net'), cdn('gcore.jsdelivr.net'), localBase];
     }
+    function resolved(baseList, path) {
+      var out = [];
+      for (var i = 0; i < baseList.length; i++) {
+        try {
+          var u = new URL(path, baseList[i]).href;
+          if (out.indexOf(u) < 0) out.push(u);
+        } catch (e) {}
+      }
+      return out;
+    }
+    window.AssetNet = {
+      isRemote: !!m,
+      bases: { libs: libsBases, photos: photoBases },
+      candidates: function (kind, path) {
+        return resolved(m ? (kind === 'libs' ? libsBases : photoBases) : [localBase], path);
+      },
+      /* 图片“对冲加载”：先请求第一个来源，若 hedgeMs 内还没完成就并行尝试下一个，谁先成功用谁。
+         同一张图在慢网络下不会被第一个卡住的 CDN 长时间拖住；失败/超时返回 null。 */
+      loadImage: function (cands, opts) {
+        opts = opts || {};
+        cands = (cands || []).filter(Boolean);
+        return new Promise(function (resolve) {
+          if (!cands.length) return resolve(null);
+          var hedgeMs = opts.hedgeMs != null ? opts.hedgeMs : 1500;
+          var timeoutMs = opts.timeoutMs || 18000;
+          var cross = !!opts.crossOrigin;
+          var idx = 0, settled = false, hedgeTimer = 0, active = [];
+          var overall = setTimeout(function () { finish(null); }, timeoutMs);
+          function abortOthers(keep) {
+            for (var i = 0; i < active.length; i++) {
+              var it = active[i];
+              if (it.img !== keep && !it.done) {
+                it.done = true;
+                it.img.onload = it.img.onerror = null;
+                try { it.img.src = ''; } catch (e) {}
+              }
+            }
+          }
+          function finish(img) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(overall); clearTimeout(hedgeTimer);
+            abortOthers(img);
+            resolve(img || null);
+          }
+          function armHedge() {
+            if (settled || hedgeTimer || idx >= cands.length) return;
+            hedgeTimer = setTimeout(function () {
+              hedgeTimer = 0;
+              if (!settled && idx < cands.length) { launch(); armHedge(); }
+            }, hedgeMs);
+          }
+          function launch() {
+            if (settled || idx >= cands.length) return;
+            var url = cands[idx++];
+            var img = new Image();
+            var rec = { img: img, done: false };
+            active.push(rec);
+            img.onload = function () {
+              if (rec.done || settled) return;
+              rec.done = true;
+              if (img.naturalWidth > 0) finish(img);
+              else { if (idx < cands.length) { launch(); armHedge(); } else if (active.every(function (x) { return x.done; })) finish(null); }
+            };
+            img.onerror = function () {
+              if (rec.done || settled) return;
+              rec.done = true;
+              if (idx < cands.length) { launch(); armHedge(); }
+              else if (active.every(function (x) { return x.done; })) finish(null);
+            };
+            if (cross) {
+              try {
+                if (/^https?:/i.test(url) && new URL(url, location.href).origin !== location.origin) img.crossOrigin = 'anonymous';
+              } catch (e) {}
+            }
+            img.decoding = 'async';
+            img.src = url;
+          }
+          launch();
+          armHedge();
+        });
+      }
+    };
   })();
 </script>
 <script>
@@ -111,9 +209,6 @@
   <p class="kicker">CHRISTMAS IN YOUR HANDS</p>
   <h1>把回忆，<br>藏进一树星光。</h1>
   <p class="desc">张开手，让星光散落。<br>比个 👌 随机取一颗回忆，流星会带着它飞来。</p>
-  <button id="btnAdd" class="add">+ 放入我的照片</button>
-  <p id="photoMeta">已导入 18 张照片，展示 18 张。放入的照片自动保存在本机浏览器，刷新不丢失。</p>
-  <div id="thumbs"></div>
 </section>
 
 <!-- 底部导航 -->
@@ -220,6 +315,7 @@
       <span class="fmCornerMark br" aria-hidden="true"></span>
       <img class="fmCrest" id="fmCrest" src="assets/frame-crest.svg" alt="" aria-hidden="true">
       <span class="fmTape" aria-hidden="true"></span>
+      <span class="fmSeal" aria-hidden="true"></span>
       <button class="fmClose" id="fmClose" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
       <div class="fmBanner" aria-hidden="true"><span class="fmBannerWing l"></span><span class="fmBannerStar">✦</span><span class="fmBannerTxt" id="fmBannerTxt">MERRY CHRISTMAS</span><span class="fmBannerStar">✦</span><span class="fmBannerWing r"></span></div>
     </div>

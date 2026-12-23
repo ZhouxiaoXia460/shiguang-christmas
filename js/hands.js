@@ -28,6 +28,8 @@
     let raf = 0, lastVideoTime = -1, lastHandAt = 0, cbs = {};
     let lastPlayTry = 0, visBound = false;
     let lastDetectAt = 0, noFrameSince = 0, detectFail = 0, modelAttempts = 0, minDetectInterval = 0;
+    const ASSET_CACHE = 'shiguang-gesture-v1';
+    const ASSET_CACHE_ORIGIN = 'https://shiguang-cache.local/';
     let smooth = null, hold = { name: '', since: 0, fired: false }, cooldown = {};
     let handPts = null;
     let palmHist = [];
@@ -61,7 +63,13 @@
     }
 
     // 用文档基准 URL 解析 libs 路径：根路径（127.0.0.1:8777）与子路径静态托管（如 /app/xxx/）都能正确加载
-    function libUrl(rel) { return new URL(rel, document.baseURI).href; }
+    function libBases() {
+      try {
+        if (window.AssetNet && AssetNet.bases && AssetNet.bases.libs && AssetNet.bases.libs.length) return AssetNet.bases.libs.slice();
+      } catch (e) {}
+      try { return [new URL('./', document.baseURI).href]; } catch (e) { return [document.baseURI]; }
+    }
+    function libUrl(rel) { return new URL(rel, libBases()[0]).href; }
 
     let lastModelPercentSent = -1;
     function emitModelState() {
@@ -90,44 +98,156 @@
       } catch (e) { return false; }
     }
 
-    // 流式下载并上报进度；带超时（超时抛 ModelTimeoutError，避免被 classifyError 误判成摄像头被占用）
-    function fetchBinary(url, onProgress, timeoutMs, fallbackTotal) {
-      return new Promise((resolve, reject) => {
-        let settled = false, timer = 0, ctrl = null;
-        const fin = (fn, v) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); fn(v); };
-        try { ctrl = new AbortController(); } catch (e) {}
-        timer = setTimeout(() => {
-          try { if (ctrl) ctrl.abort(); } catch (e) {}
-          const e = new Error('手势模型加载超时，请检查网络后重试'); e.name = 'ModelTimeoutError';
-          fin(reject, e);
-        }, timeoutMs || 45000);
+    // ---- 手势模型字节的本机持久缓存（CacheStorage，独立于 Service Worker 的版本化缓存）----
+    // 首次下载成功后写入，之后每次打开直接从本机读取，不再受 CDN 速度 / 波动影响；升级页面也不会被清掉。
+    function cacheKey(rel) { return ASSET_CACHE_ORIGIN + rel; }
+    function cacheRead(rel, minBytes) {
+      return (async () => {
         try {
-          fetch(url, ctrl ? { signal: ctrl.signal } : undefined).then(res => {
-            if (!res.ok) throw new Error('手势模型下载失败（HTTP ' + res.status + '）');
-            const hdr = +(res.headers.get('content-length') || 0);
-            const total = hdr > 0 ? hdr : (fallbackTotal || 0);
-            if (!res.body || !res.body.getReader) return res.arrayBuffer();
-            const reader = res.body.getReader();
-            const chunks = []; let got = 0;
-            const pump = () => reader.read().then(({ done, value }) => {
-              if (done) {
-                const out = new Uint8Array(got); let off = 0;
-                for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], off); off += chunks[i].length; }
-                return out.buffer;
-              }
-              chunks.push(value); got += value.length;
-              if (onProgress) onProgress(total > 0 ? Math.min(1, got / total) : 0);
-              return pump();
-            });
-            return pump();
-          }).then(buf => fin(resolve, buf), err => {
-            if (err && err.name === 'AbortError') {
-              const e = new Error('手势模型加载超时，请检查网络后重试'); e.name = 'ModelTimeoutError';
-              return fin(reject, e);
+          if (!window.caches) return null;
+          const cache = await caches.open(ASSET_CACHE);
+          const res = await cache.match(cacheKey(rel));
+          if (!res) return null;
+          const buf = await res.arrayBuffer();
+          if (!buf || buf.byteLength < (minBytes || 1000)) return null;
+          return buf;
+        } catch (e) { return null; }
+      })();
+    }
+    function cacheWrite(rel, buf) {
+      try {
+        if (!window.caches || !buf || buf.byteLength < 1000) return;
+        caches.open(ASSET_CACHE).then(cache => cache.put(cacheKey(rel), new Response(buf, {
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Shiguang-Asset': rel }
+        }))).catch(() => {});
+      } catch (e) {}
+    }
+    function cacheDrop(rel) {
+      try {
+        if (!window.caches) return Promise.resolve();
+        return caches.open(ASSET_CACHE).then(cache => cache.delete(cacheKey(rel))).catch(() => {});
+      } catch (e) { return Promise.resolve(); }
+    }
+
+    // 对冲下载：同一资源从多个镜像按间隔并发拉取，谁先下完用谁并中止其余，慢线路不会拖死整个加载
+    function fetchBinaryMulti(rel, onProgress, timeoutMs, fallbackTotal, mirrorShift, bust) {
+      const bases = libBases();
+      if (mirrorShift && bases.length > 1) {
+        const s = mirrorShift % bases.length;
+        bases.push.apply(bases, bases.splice(0, s));
+      }
+      const urls = bases.map(b => {
+        try { return new URL(rel + (bust || ''), b).href; } catch (e) { return rel + (bust || ''); }
+      });
+      return new Promise((resolve, reject) => {
+        let settled = false, active = 0, idx = 0, maxPct = 0, lastErr = null, timer = 0;
+        const hedgeTimers = [], ctrls = [];
+        const finish = (ok, val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          hedgeTimers.forEach(t => clearTimeout(t));
+          ctrls.forEach(c => { if (!c.done) { c.done = true; try { if (c.abort) c.abort(); } catch (e) {} } });
+          if (ok) resolve(val); else reject(val);
+        };
+        const launch = () => {
+          if (settled || idx >= urls.length) return;
+          const url = urls[idx++];
+          const ctrl = { ctrl: null, abort: null, done: false };
+          try { ctrl.ctrl = new AbortController(); ctrl.abort = () => ctrl.ctrl.abort(); } catch (e) {}
+          ctrls.push(ctrl);
+          active++;
+          let doneAttempt = false;
+          const end = (ok, val) => {
+            if (doneAttempt) return;
+            doneAttempt = true; ctrl.done = true;
+            if (settled) return;
+            active--;
+            if (ok) { finish(true, val); return; }
+            lastErr = val;
+            if (active === 0) {
+              if (idx < urls.length) launch();
+              else finish(false, lastErr || new Error('手势模型下载失败'));
             }
-            fin(reject, err);
+          };
+          try {
+            fetch(url, ctrl.ctrl ? { signal: ctrl.ctrl.signal } : undefined).then(res => {
+              if (!res.ok) throw new Error('手势模型下载失败（HTTP ' + res.status + '）');
+              const hdr = +(res.headers.get('content-length') || 0);
+              // fetch 会透明解压，流里读到的是原始字节数；优先用已知原始大小，进度不会提前到 100%
+              const total = fallbackTotal || hdr || 0;
+              if (!res.body || !res.body.getReader) {
+                return res.arrayBuffer().then(buf => { if (onProgress) onProgress(1); return buf; });
+              }
+              const reader = res.body.getReader();
+              const chunks = []; let got = 0;
+              const pump = () => reader.read().then(({ done: d, value }) => {
+                if (d) {
+                  const out = new Uint8Array(got); let off = 0;
+                  for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], off); off += chunks[i].length; }
+                  return out.buffer;
+                }
+                chunks.push(value); got += value.length;
+                if (onProgress) {
+                  const pct = total > 0 ? Math.min(1, got / total) : 0;
+                  if (pct > maxPct) { maxPct = pct; onProgress(pct); }
+                }
+                return pump();
+              });
+              return pump();
+            }).then(buf => end(true, buf), err => {
+              if (settled || doneAttempt) return;
+              if (err && err.name === 'AbortError') {
+                const e = new Error('手势模型加载超时，请检查网络后重试'); e.name = 'ModelTimeoutError';
+                return end(false, e);
+              }
+              end(false, err);
+            });
+          } catch (e) { end(false, e); }
+        };
+        timer = setTimeout(() => {
+          const e = new Error('手势模型加载超时，请检查网络后重试'); e.name = 'ModelTimeoutError';
+          finish(false, e);
+        }, timeoutMs || 55000);
+        launch();
+        // 1.8s 首条线路还没完成 → 第二个镜像同时开跑；5.2s 仍没有结果且只有一条在跑 → 再补一条
+        hedgeTimers.push(setTimeout(() => { if (!settled && active < 2 && idx < urls.length) launch(); }, 1800));
+        hedgeTimers.push(setTimeout(() => { if (!settled && active < 2 && idx < urls.length) launch(); }, 5200));
+      });
+    }
+
+    // 136KB 的模块脚本很小：按镜像顺序尝试，900ms 没动静再并行起下一条；谁先 import 成功用谁
+    function importVision(bust) {
+      const bases = libBases().slice(0, 3);
+      const urls = [];
+      bases.forEach(b => {
+        try {
+          const u = new URL('libs/vision_bundle.mjs' + (bust || ''), b).href;
+          if (urls.indexOf(u) < 0) urls.push(u);
+        } catch (e) {}
+      });
+      if (!urls.length) urls.push(libUrl('libs/vision_bundle.mjs') + (bust || ''));
+      return new Promise((resolve, reject) => {
+        let idx = 0, pending = 0, done = false, timer = 0, lastErr = null;
+        const launch = () => {
+          if (done || idx >= urls.length) return;
+          const u = urls[idx++];
+          pending++;
+          if (!timer && idx < urls.length) {
+            timer = setTimeout(() => { timer = 0; if (!done && pending < 2 && idx < urls.length) launch(); }, 900);
+          }
+          import(u).then(mod => {
+            pending--;
+            if (done) return;
+            done = true; clearTimeout(timer); resolve(mod);
+          }, err => {
+            pending--; lastErr = err;
+            if (done) return;
+            if (idx < urls.length) launch();
+            else if (pending === 0) { done = true; clearTimeout(timer); reject(lastErr || new Error('手势模块加载失败')); }
           });
-        } catch (e) { fin(reject, e); }
+        };
+        launch();
       });
     }
 
@@ -145,24 +265,41 @@
 
     let assetPrefetch = null;   // 仅预下载资源（模块脚本 / 模型 / wasm），不初始化 wasm 引擎
 
-    // 三路并行下载：模块脚本、7.8MB 模型、约 9.4MB wasm 二进制同时拉取（只缓存为 Promise，立刻复用）
+    // 三路并行：模块脚本、7.8MB 模型、约 9.4MB wasm 二进制同时获取（本机缓存命中时 0 网络；未命中走多镜像对冲）
     function getAssets() {
       if (assetPrefetch) return assetPrefetch.promise;
       // 首次加载失败后重试时给所有 URL 加时间戳，绕过浏览器对失败请求 / 动态 import 的缓存
       const attempt = modelAttempts++;
       const bust = attempt > 0 ? ('?retry=' + Date.now() + '-' + attempt) : '';
       const simd = simdSupported();
-      const wasmName = 'vision_wasm_' + (simd ? 'internal' : 'nosimd_internal');
-      let modelFrac = 0, wasmFrac = 0;
-      const report = () => reportModelProgress(modelFrac * 44 + wasmFrac * 44);
+      const modelRel = 'libs/hand_landmarker.task';
+      const wasmRel = 'libs/wasm/vision_wasm_' + (simd ? 'internal' : 'nosimd_internal') + '.wasm';
+      const MODEL_BYTES = 7819105, WASM_BYTES = simd ? 9423986 : 9294247;
+      let modelFrac = 0, wasmFrac = 0, reported = 0;
+      const tick = () => {
+        const p = Math.round(modelFrac * 44 + wasmFrac * 44);
+        if (p > reported) { reported = p; reportModelProgress(p); }
+      };
 
-      const visionPromise = import(libUrl('libs/vision_bundle.mjs') + bust);
-      const modelPromise = fetchBinary(libUrl('libs/hand_landmarker.task') + bust,
-        f => { modelFrac = f; report(); }, 45000, 7819105);
-      const wasmPromise = fetchBinary(libUrl('libs/wasm/' + wasmName + '.wasm') + bust,
-        f => { wasmFrac = f; report(); }, 45000, simd ? 9423986 : 9294247)
+      // 先读 CacheStorage：之前下载过就直接用本机字节，不再重复下载（升级代码也保留）
+      const modelHit = cacheRead(modelRel, 7000000).then(buf => {
+        if (buf && buf.byteLength >= 7000000) { modelFrac = 1; tick(); return buf; }
+        return null;
+      });
+      const wasmHit = cacheRead(wasmRel, 8000000).then(buf => {
+        if (buf && buf.byteLength >= 8000000) { wasmFrac = 1; tick(); return buf; }
+        return null;
+      });
+
+      const visionPromise = importVision(bust);
+      const modelPromise = modelHit.then(hit => hit || fetchBinaryMulti(
+        modelRel, f => { modelFrac = Math.max(modelFrac, f); tick(); }, 55000, MODEL_BYTES, 0, bust
+      ).then(buf => { cacheWrite(modelRel, buf); return buf; }));
+      const wasmPromise = wasmHit.then(hit => hit || fetchBinaryMulti(
+        wasmRel, f => { wasmFrac = Math.max(wasmFrac, f); tick(); }, 35000, WASM_BYTES, 1, bust
+      ).then(buf => { cacheWrite(wasmRel, buf); return buf; })
         // wasm 预取失败（如老浏览器 / 代理拦截）不致命：退回让 MediaPipe 自己加载
-        .catch(e => { if (e && e.name === 'ModelTimeoutError') throw e; return null; });
+        .catch(() => null));
 
       const promise = Promise.all([visionPromise, modelPromise, wasmPromise])
         .then(([vision, modelBuf, wasmBuf]) => ({ vision, modelBuf, wasmBuf }));
@@ -185,39 +322,56 @@
         // 预取阶段可能已经把进度推到 88%：不要重置回 0，避免进度条倒退
         if (S.modelState !== 'loading') setModelState('loading', 0);
 
-        const { vision, modelBuf, wasmBuf } = await getAssets();
-        const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
-        reportModelProgress(88);
+        let modelBuf = null, wasmBuf = null;
+        try {
+          const assets = await getAssets();
+          modelBuf = assets.modelBuf; wasmBuf = assets.wasmBuf;
+          const vision = assets.vision;
+          const fileset = await vision.FilesetResolver.forVisionTasks(libUrl('libs/wasm'));
+          reportModelProgress(88);
 
-        const modelBytes = new Uint8Array(modelBuf);
-        // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
-        const order = ['CPU', 'GPU'];
-        let lastErr = null, wasmForCreate = wasmBuf;
-        for (const delegate of order) {
-          try {
-            // MediaPipe 的 wasm loader 支持 Module.wasmBinary：把已经并行下载好的 wasm 直接交给它，省掉二次网络请求
-            if (wasmForCreate) {
-              try { window.Module = { wasmBinary: wasmForCreate }; } catch (e) {}
+          const modelBytes = new Uint8Array(modelBuf);
+          // 统一优先 CPU 推理：不跟 Three.js 抢 WebGL / GPU，也避免部分手机浏览器 GPU delegate 初始化成功却不出检测结果；失败再自动回退 GPU
+          const order = ['CPU', 'GPU'];
+          let lastErr = null, wasmForCreate = wasmBuf;
+          for (const delegate of order) {
+            try {
+              // MediaPipe 的 wasm loader 支持 Module.wasmBinary：把已经并行下载好的 wasm 直接交给它，省掉二次网络请求
+              if (wasmForCreate) {
+                try { window.Module = { wasmBinary: wasmForCreate }; } catch (e) {}
+              }
+              const inst = await withTimeout(vision.HandLandmarker.createFromOptions(fileset, {
+                baseOptions: { modelAssetBuffer: modelBytes, delegate },
+                runningMode: 'VIDEO', numHands: 1,
+                // 阈值放低：暗光 / 手离得稍远时更不容易丢帧
+                minHandDetectionConfidence: .30,
+                minHandPresenceConfidence: .30,
+                minTrackingConfidence: .35
+              }), 22000, '手势引擎初始化超时，请检查网络后重试');
+              if (landmarker) { try { if (inst.close) inst.close(); } catch (e) {} break; }
+              landmarker = inst;
+              S.delegate = delegate; lastErr = null; wasmForCreate = null;
+              break;
+            } catch (e) {
+              lastErr = e; wasmForCreate = null;
+              try { if (window.Module && window.Module.wasmBinary) window.Module = undefined; } catch (e2) {}
             }
-            const inst = await withTimeout(vision.HandLandmarker.createFromOptions(fileset, {
-              baseOptions: { modelAssetBuffer: modelBytes, delegate },
-              runningMode: 'VIDEO', numHands: 1,
-              // 阈值放低：暗光 / 手离得稍远时更不容易丢帧
-              minHandDetectionConfidence: .30,
-              minHandPresenceConfidence: .30,
-              minTrackingConfidence: .35
-            }), 40000, '手势引擎初始化超时，请检查网络后重试');
-            if (landmarker) { try { if (inst.close) inst.close(); } catch (e) {} break; }
-            landmarker = inst;
-            S.delegate = delegate; lastErr = null; wasmForCreate = null;
-            break;
-          } catch (e) {
-            lastErr = e; wasmForCreate = null;
-            try { if (window.Module && window.Module.wasmBinary) window.Module = undefined; } catch (e2) {}
           }
+          try { if (window.Module) window.Module = undefined; } catch (e) {}
+          if (!landmarker) throw lastErr || new Error('手势模型初始化失败');
+        } catch (e) {
+          // 资产已经到手却初始化失败：可能是本机缓存损坏 / 浏览器不支持，清理缓存并丢弃已下载引用，
+          // 这样下一次点击重试会重新拉一份干净的字节，而不是反复复用坏缓存
+          if (modelBuf || wasmBuf) {
+            await Promise.all([
+              cacheDrop('libs/hand_landmarker.task'),
+              cacheDrop('libs/wasm/vision_wasm_internal.wasm'),
+              cacheDrop('libs/wasm/vision_wasm_nosimd_internal.wasm')
+            ]);
+            assetPrefetch = null;
+          }
+          throw e;
         }
-        try { if (window.Module) window.Module = undefined; } catch (e) {}
-        if (!landmarker) throw lastErr || new Error('手势模型初始化失败');
         S.modelError = '';
         setModelState('ready', 100);
       })();
@@ -347,7 +501,7 @@
                 if (loadModel._p === modelPromise) loadModel._p = null;
                 const e = new Error('手势模型加载超时，请检查网络后重试');
                 e.name = 'ModelTimeoutError'; reject(e);
-              }, 60000);
+              }, 90000);
             })
           ]);
         } finally { clearTimeout(modelTimer); }

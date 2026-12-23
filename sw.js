@@ -6,7 +6,7 @@
    ========================================================================== */
 'use strict';
 
-var CACHE_NAME = 'shiguang-christmas-pwa-v7';
+var CACHE_NAME = 'shiguang-christmas-pwa-v8';
 // 只预缓存最小同源壳（体积都很小）；图标、CDN 脚本、照片、字体等由页面加载后的 CACHE_URLS 批量缓存
 var SHELL = [
   './',
@@ -99,11 +99,17 @@ async function handleNavigate(request) {
   }
 }
 
+function isImmutable(url) {
+  // 固定提交的 jsDelivr 资源（CSS/JS/字体/缩略图）内容永不变，命中缓存后不必每次后台重下
+  return /jsdelivr\.net\/gh\/[^/]+\/[^/@]+@[0-9a-f]{7,40}\//i.test(url);
+}
+
 /* ---------- 静态资源：缓存优先 + 后台更新（stale-while-revalidate） ---------- */
 async function staleWhileRevalidate(request) {
   var cache = await caches.open(CACHE_NAME);
   var cached = null;
   try { cached = await cache.match(request); } catch (e) {}
+  if (cached && isImmutable(request.url)) return cached;
   var network = fetch(request).then(function (res) {
     if (res && (res.ok || res.type === 'opaque')) {
       cache.put(request, res.clone()).catch(function () {});

@@ -2176,65 +2176,62 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
       h.palm = !!(palm && h.active);
     }
 
-    /* ---------- 照片加载：同源优先 + 单张渐进淡入 + 自动重试 ---------- */
-    function photoCandidates(u) {
+    /* ---------- 照片加载：树体用 320px 小图秒开 + 多镜像对冲 + 单张渐进淡入 + 自动重试 ---------- */
+    // 内置照片的树体星球只需要 ~320px 贴图（球体在屏幕上很小），photos/thumb 总量仅 ~140KB，比直接下载 18 张原图快约 18 倍；
+    // 回忆相框仍用 photos/opt 原图高清显示。未命中镜像时逐级回退到原图 / jpg。
+    function photoCandidates(u, variant) {
       const out = [], seen = new Set();
-      const add = (url, cross) => { if (!url || seen.has(url)) return; seen.add(url); out.push({ url, cross }); };
-      if (/^(blob:|data:)/i.test(u)) { add(u, false); return out; }
-      let localAbs = null, baseAbs = null;
-      try { localAbs = new URL(u, location.href); } catch (e) {}
-      try { baseAbs = new URL(u, document.baseURI); } catch (e) {}
-      const isHttp = x => x && /^https?:$/i.test(x.protocol);
-      // 优化版 webp 读不到时回退原始 jpg（老浏览器 / 文件缺失也能显示）
-      const alts = [];
-      const mo = String(u).match(/^photos\/opt\/([^/?#]+)\.webp(\?.*)?$/i);
-      if (mo) alts.push('photos/' + mo[1] + '.jpg');
-      if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) {
-        // 默认照片优先走页面同源（GitHub Pages 直连），避免 jsDelivr→raw.githubusercontent 的跳转在部分网络被重置 / 超时
-        [u].concat(alts).forEach(rel => {
-          if (!isHttp(localAbs)) return;
-          try { const x = new URL(rel, location.href); if (isHttp(x)) add(x.href, x.origin !== location.origin); } catch (e) {}
-        });
-        [u].concat(alts).forEach(rel => {
-          if (!isHttp(baseAbs)) return;
-          try { const x = new URL(rel, document.baseURI); if (isHttp(x)) add(x.href, x.origin !== location.origin); } catch (e) {}
-        });
-        if (!out.length) add(u, false);
-      } else if (isHttp(baseAbs)) {
-        add(baseAbs.href, baseAbs.origin !== location.origin);
+      const add = url => { if (!url || seen.has(url)) return; seen.add(url); out.push(url); };
+      if (/^(blob:|data:)/i.test(u)) { add(u); return out; }
+      const addPath = path => {
+        if (window.AssetNet && AssetNet.candidates) AssetNet.candidates('photos', path).forEach(add);
+        else { try { add(new URL(path, location.href).href); } catch (e) { add(path); } }
+      };
+      const mo = String(u).match(/^photos\/opt\/([^/?#]+)\.webp(?:\?.*)?$/i);
+      if (mo) {
+        const id = mo[1];
+        if (variant === 'orb') addPath('photos/thumb/' + id + '.webp');
+        addPath('photos/opt/' + id + '.webp');
+        addPath('photos/' + id + '.jpg');
       } else {
-        add(u, false);
+        addPath(u);
       }
+      if (!out.length) add(u);
       return out;
     }
 
-    function loadPhotoImage(u) {
-      const cands = photoCandidates(u);
+    function loadPhotoImage(u, variant) {
+      const cands = photoCandidates(u, variant || 'orb');
+      if (window.AssetNet && AssetNet.loadImage) {
+        return AssetNet.loadImage(cands, {
+          hedgeMs: variant === 'full' ? 1600 : 1100,
+          timeoutMs: 18000,
+          crossOrigin: true
+        });
+      }
       return new Promise(resolve => {
-        const tryCand = ci => {
-          if (ci >= cands.length) return resolve(null);
-          const c = cands[ci];
+        let i = 0;
+        const tryCand = () => {
+          if (i >= cands.length) return resolve(null);
+          const url = cands[i++];
           const img = new Image();
-          if (c.cross) img.crossOrigin = 'anonymous';
-          else img.removeAttribute('crossorigin');
+          try { if (/^https?:/i.test(url) && new URL(url).origin !== location.origin) img.crossOrigin = 'anonymous'; } catch (e) {}
           let done = false;
           const fin = ok => {
             if (done) return; done = true; clearTimeout(tm);
             if (ok && img.naturalWidth > 0 && img.naturalHeight > 0) return resolve(img);
             try { img.onload = img.onerror = null; img.src = ''; } catch (e) {}
-            tryCand(ci + 1);
+            tryCand();
           };
-          const tm = setTimeout(() => fin(false), c.cross ? 18000 : 28000);
+          const tm = setTimeout(() => fin(false), 18000);
           img.decoding = 'async';
           img.onload = () => fin(true);
           img.onerror = () => fin(false);
-          img.src = c.url;
+          img.src = url;
         };
-        tryCand(0);
+        tryCand();
       });
     }
-
-    function loadImages(urls) { return Promise.all(urls.map(loadPhotoImage)); }
 
     function applyPhotoTexture(i, img, token) {
       if (token !== photoLoadToken) return false;
@@ -2255,7 +2252,7 @@ let openingFocus = false, openingShift = 0;   // 竖屏开场：树暂时下移�
     }
 
     function startPhotoLoad(i, u, token, attempt) {
-      loadPhotoImage(u).then(img => {
+      loadPhotoImage(u, 'orb').then(img => {
         if (token !== photoLoadToken) return;
         if (img && applyPhotoTexture(i, img, token)) return;
         if (attempt < 4) {

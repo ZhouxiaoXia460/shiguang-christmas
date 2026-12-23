@@ -12,29 +12,19 @@
     'photos/opt/p07.webp', 'photos/opt/p08.webp', 'photos/opt/p09.webp', 'photos/opt/p10.webp', 'photos/opt/p11.webp', 'photos/opt/p12.webp',
     'photos/opt/p13.webp', 'photos/opt/p14.webp', 'photos/opt/p15.webp', 'photos/opt/p16.webp', 'photos/opt/p17.webp', 'photos/opt/p18.webp'];
 
-  // 圆形星球 / 圆形缩略图的取景焦点（[x%, y%]，对应图片中应对准圆心的点）
-  // 缺省按横竖比例自动选择；p12 是 4:3 横图且人脸在画面最右侧，焦点右移保留眼睛，避免居中裁掉半张脸
-  const PHOTO_FOCUS = { p12: [82, 45] };
-  function photoFocus(url, w, h) {
-    const m = String(url || '').match(/\/([^/?#]+)\.(?:webp|jpg)(?:[?#]|$)/i);
-    if (m && PHOTO_FOCUS[m[1]]) return PHOTO_FOCUS[m[1]];
-    const ar = w && h ? w / h : 1;
-    if (ar < 0.70) return [50, 25];   // 9:16 / 2:3 长竖图：取景重心上移到上部，脸不被顶出圆环
-    if (ar > 1.08) return [50, 45];   // 横图：左右居中、略偏上
-    return [50, 38];                  // 3:4 / 接近方形
-  }
-
-  // 相框样式（3 款）：内置 18 张按映射分配（每款各 6 张、相邻不重复，两张横图分别为拍立得/极光），
-  // 用户自己放入的照片按序号循环分配，保证不同照片尽量呈现不同样式。
+  // 相框样式（3 款节日主题）：松枝红果 / 红丝绒金铃 / 圣诞贺卡。
+  // 内置 18 张每款各 6 张、相邻不重复；用户自己放入的照片按序号循环分配。
   const FRAME_STYLE_IDS = ['gold', 'aurora', 'polaroid'];
   const BUILTIN_FRAME_STYLES = [
     'gold', 'aurora', 'polaroid', 'gold', 'aurora', 'polaroid',
     'gold', 'aurora', 'polaroid', 'gold', 'aurora', 'polaroid',
     'gold', 'aurora', 'polaroid', 'gold', 'polaroid', 'aurora'
   ];
-  const FRAME_CRESTS = { gold: 'assets/frame-crest.svg', aurora: 'assets/frame-frost.svg' };
-  // 预加载两款冠饰，避免首次切到极光/鎏金照片时冠饰延迟出现（也便于 PWA 首屏离线缓存）
-  Object.keys(FRAME_CRESTS).forEach(k => { try { const im = new Image(); im.src = FRAME_CRESTS[k]; } catch (e) {} });
+  const FRAME_CRESTS = { gold: 'assets/frame-pine-crest.svg', aurora: 'assets/frame-bell-crest.svg' };
+  // 预加载相框冠饰与角饰：避免首次切到对应照片时装饰延迟出现，也确保 PWA 离线时四角与顶部装饰都完整
+  [FRAME_CRESTS.gold, FRAME_CRESTS.aurora, 'assets/frame-pine-corner.svg', 'assets/frame-snowflake.svg'].forEach(src => {
+    try { const im = new Image(); im.src = src; } catch (e) {}
+  });
   function frameStyleFor(i, url) {
     const m = String(url || '').match(/(?:^|\/)p(\d{2})\.(?:webp|jpg)(?:[?#]|$)/i);
     const n = m ? parseInt(m[1], 10) : 0;
@@ -44,23 +34,47 @@
   }
 
   let photos = DEFAULT_PHOTOS.slice();
-  // 默认照片一律按页面同源地址展示（不受 <base> 的 CDN 重写影响），避免 jsDelivr 跳 raw.githubusercontent 时缩略图 / 相框空白
-  function photoDisplayCandidates(url) {
-    if (!url || /^(blob:|data:)/i.test(url)) return [url];
-    const list = [];
-    const add = u => {
-      try {
-        const abs = new URL(u, location.href).href;
-        if (!list.includes(abs)) list.push(abs);
-      } catch (e) { if (!list.includes(u)) list.push(u); }
-    };
-    add(url);
-    const m = String(url).match(/^photos\/opt\/([^/?#]+)\.webp(\?.*)?$/i);
-    if (m) add('photos/' + m[1] + '.jpg');
-    return list;
+  function builtinPhotoId(url) {
+    const m = String(url || '').match(/^photos\/opt\/([^/?#]+)\.webp(?:\?.*)?$/i);
+    return m ? m[1] : '';
   }
-  function setPhotoImg(img, url) {
-    const cands = photoDisplayCandidates(url);
+  // 内置照片按用途取图：
+  // - 列表缩略图 thumb：photos/thumb/pNN.webp（~8KB，秒开）
+  // - 回忆相框 full：photos/opt/pNN.webp 原图比例高清；镜像不可用时回退 photos/pNN.jpg
+  // GitHub Pages 走 testingcf / gcore 镜像（cdn.jsdelivr 对 webp 会 301 到国内常连不上的 raw.githubusercontent）
+  function photoDisplayCandidates(url, variant) {
+    if (!url || /^(blob:|data:)/i.test(url)) return [url];
+    const id = builtinPhotoId(url);
+    const paths = [];
+    if (id) {
+      if (variant === 'thumb') paths.push('photos/thumb/' + id + '.webp');
+      paths.push('photos/opt/' + id + '.webp', 'photos/' + id + '.jpg');
+    } else {
+      paths.push(url);
+    }
+    const out = [];
+    const add = u => { if (u && out.indexOf(u) < 0) out.push(u); };
+    if (window.AssetNet && AssetNet.candidates) {
+      paths.forEach(p => AssetNet.candidates('photos', p).forEach(add));
+    } else {
+      paths.forEach(p => {
+        try { add(new URL(p, location.href).href); } catch (e) { add(p); }
+      });
+    }
+    return out;
+  }
+  function setPhotoImg(img, url, variant) {
+    const cands = photoDisplayCandidates(url, variant);
+    if (window.AssetNet && AssetNet.loadImage) {
+      AssetNet.loadImage(cands, {
+        hedgeMs: variant === 'thumb' ? 700 : 1500,
+        timeoutMs: variant === 'thumb' ? 8000 : 15000
+      }).then(found => {
+        if (found) img.src = found.src;
+        else if (cands[0]) img.src = cands[0];
+      });
+      return;
+    }
     let i = 0;
     const next = () => { if (i >= cands.length) return; img.src = cands[i++]; };
     img.onerror = () => { if (i < cands.length) next(); };
@@ -207,23 +221,7 @@
     el.style.setProperty('--p', ((v - min) / (max - min) * 100).toFixed(1) + '%');
   }
 
-  function renderThumbs() {
-    const box = $('#thumbs'); box.innerHTML = '';
-    photos.forEach((url, i) => {
-      const b = document.createElement('button');
-      b.className = 'thumb'; b.title = '看一看这张回忆';
-      const img = document.createElement('img'); img.alt = '';
-      // 圆形缩略图按横竖比例 / 单张焦点自适应取景，加载成功后更新（失败回退 jpg 时也能适配）
-      const applyThumbFocus = () => {
-        const f = photoFocus(url, img.naturalWidth, img.naturalHeight);
-        img.style.objectPosition = f[0] + '% ' + f[1] + '%';
-      };
-      img.addEventListener('load', applyThumbFocus);
-      setPhotoImg(img, url);
-      b.appendChild(img);
-      b.addEventListener('click', () => openFrame(i));
-      box.appendChild(b);
-    });
+  function renderPhotoList() {
     const list = $('#photoList');
     if (list) {
       list.innerHTML = '<div class="plHead"><span>已导入照片列表</span><button type="button" class="plClear" id="btnClearCustom">清空我放入的</button></div>';
@@ -246,7 +244,7 @@
       photos.forEach((url, i) => {
         const row = document.createElement('div'); row.className = 'plRow';
         row.innerHTML = '<img alt=""><span>第' + (i + 1) + '张</span><b>查看</b>';
-        setPhotoImg(row.querySelector('img'), url);
+        setPhotoImg(row.querySelector('img'), url, 'thumb');
         if (isBlobUrl(url)) {
           const cid = customPhotoIdByUrl.get(url);
           const del = document.createElement('button');
@@ -284,16 +282,11 @@
     try { URL.revokeObjectURL(url); } catch (e) {}
     const okDb = !photoStoreReady || id == null ? true : await deleteStoredPhoto(id);
     settings.orbs = Math.min(settings.orbs, photos.length, MAX_ORBS);
-    renderThumbs(); updateMeta();
+    renderPhotoList();
     await Engine.setPhotos(photos);
     Engine.applySettings(settings);
     syncControls(); saveSettings();
     toast(okDb ? '已移除这张照片' : '已从当前画面移除（本机存档未更新，刷新后可能恢复）');
-  }
-
-  function updateMeta() {
-    const tail = photoStoreReady ? '放入的照片自动保存在本机浏览器，刷新不丢失。' : '照片只在本机处理，不会上传。';
-    $('#photoMeta').textContent = `已导入 ${photos.length} 张照片，展示 ${Math.min(photos.length, settings ? settings.orbs : DEFAULT_PHOTOS.length, MAX_ORBS)} 张。${tail}`;
   }
 
   async function clearCustomPhotos() {
@@ -313,7 +306,7 @@
     objectURLs = objectURLs.filter(u => !targetSet.has(u));
     photos = photos.filter(u => !targetSet.has(u));
     settings.orbs = Math.min(settings.orbs, photos.length, MAX_ORBS);
-    renderThumbs(); updateMeta();
+    renderPhotoList();
     await Engine.setPhotos(photos);
     Engine.applySettings(settings);
     syncControls(); saveSettings();
@@ -403,6 +396,42 @@
     if (el) el.textContent = (frameIdx + 1) + ' / ' + photos.length + ' · ';
   }
 
+  // 回忆相框原图预热：取照片 / 打开相框时立即开始加载，命中后复用同一个 Promise
+  const frameWarm = new Map();
+  function warmFramePhoto(url) {
+    if (!url) return Promise.resolve(null);
+    if (frameWarm.has(url)) return frameWarm.get(url);
+    const cands = photoDisplayCandidates(url, 'full');
+    const loader = window.AssetNet && AssetNet.loadImage;
+    const p = loader
+      ? AssetNet.loadImage(cands, { hedgeMs: 1600, timeoutMs: 20000 })
+      : Promise.resolve(null);
+    frameWarm.set(url, p);
+    p.then(img => { if (!img) frameWarm.delete(url); });
+    return p;
+  }
+
+  // 首屏稳定后低优先级把 18 张高清原图逐张预热（不跟手势模型抢带宽；切到后台自动暂停；省流量模式跳过）
+  let frameWarmBooted = false, frameWarmTimer = 0;
+  function startFrameWarmQueue() {
+    if (frameWarmBooted) return;
+    frameWarmBooted = true;
+    const conn = navigator.connection || {};
+    if (conn.saveData) return;
+    let qi = 0;
+    const step = () => {
+      if (document.hidden) { frameWarmTimer = setTimeout(step, 6000); return; }
+      const hs = window.HandTracker && HandTracker.S;
+      if (hs && hs.modelState === 'loading') { frameWarmTimer = setTimeout(step, 1600); return; }
+      if (!photos.length) return;
+      const u = photos[qi % photos.length];
+      if (builtinPhotoId(u)) warmFramePhoto(u);
+      qi++;
+      if (qi < photos.length) frameWarmTimer = setTimeout(step, 850);
+    };
+    frameWarmTimer = setTimeout(step, 5000);
+  }
+
   function openFrame(i, source) {
     const url = photos[i]; if (!url) return;
     const modal = $('#frameModal');
@@ -430,24 +459,26 @@
     }
     XmasAudio.chime(true);
 
-    // 双图层交叉滑动：新图先预加载，加载完成才开始动画，中间无空白
+    // 双图层交叉滑动：优先高清原图；若大图 240ms 内还没到（网络慢），先用已缓存的 320px 小图立即开框，
+    // 高清图到达后原地无闪烁替换。既不会点完 OK 干等好几秒，也保证看到的是原图高清。
     const token = ++frameToken;
     const a = $('#fmImg'), b = $('#fmImg2');
     const cur = activeImg || a;
     const nxt = cur === a ? b : a;
-    let applied = false;
-    const apply = () => {
+    let applied = false, revealedAt = 0;
+    const reveal = img => {
       if (applied || token !== frameToken) return;
       applied = true;
+      revealedAt = performance.now();
       // 不同照片不同相框：在真正亮出这张照片时切换画框样式（切图时同步触发，颜色/留白平滑过渡）
       setFrameStyle(style);
       // 首次打开：等图片解码完成再显示相框并弹出，避免大图解码期间先闪出一个空的小画框
       if (!wasOpen) {
         modal.classList.remove('hidden');
-        // 照片真正亮出来才开始算「刚打开」保护时间（大图预加载可能耗时数百毫秒）
+        // 照片真正亮出来才开始算「刚打开」保护时间
         frameOpenedAt = performance.now();
         frameCloseArmed = !(lastHandG === 'ok' || lastHandG === 'pinch');
-        // 预加载大图期间手才松开 OK 的情况：等照片真正亮出来后再给 0.7 秒停留，然后自动放下
+        // 预加载期间手才松开 OK 的情况：等照片真正亮出来后再给 0.7 秒停留，然后自动放下
         if (frameOkAutoClose && okHeld && lastHandG !== 'ok' && lastHandG !== 'pinch') {
           cancelOkRelease();
           scheduleOkRelease(700, 'shown-released');
@@ -456,8 +487,8 @@
         void frame.offsetWidth;
         frame.classList.add('fmPop');
       }
-      nxt.src = pre.src || url;
-      layoutFrame(pre.naturalWidth ? pre : nxt);
+      nxt.src = (img && img.src) ? img.src : url;
+      layoutFrame(img && img.naturalWidth ? img : nxt);
       nxt.classList.remove('fmOutLeft', 'fmOutRight', 'fmInLeft', 'fmInRight');
       const slide = wasOpen && dir !== 0;
       if (slide) {
@@ -485,17 +516,49 @@
         cur.classList.remove('fmOutLeft', 'fmOutRight', 'show');
       }, 330);
     };
-    const pre = new Image();
-    const frameCands = photoDisplayCandidates(url);
-    let fci = 0;
-    const loadNextFrameImg = () => {
-      if (fci >= frameCands.length) { apply(); return; }
-      pre.onload = apply;
-      pre.onerror = () => { fci++; loadNextFrameImg(); };
-      pre.src = frameCands[fci];
-      if (pre.complete && pre.naturalWidth) apply();
+    const upgradeToFull = fullImg => {
+      if (!fullImg || token !== frameToken || !applied) return;
+      const target = activeImg;
+      if (!target) return;
+      // 已经显示同一张高清图就不动，避免重复解码闪烁
+      if (target.src === fullImg.src && target.naturalWidth >= fullImg.naturalWidth) return;
+      target.src = fullImg.src;
+      target.classList.add('show');
+      layoutFrame(fullImg);
     };
-    loadNextFrameImg();
+
+    const fullP = warmFramePhoto(url);
+    const tinyCands = builtinPhotoId(url) ? photoDisplayCandidates(url, 'thumb') : null;
+    const tinyP = (tinyCands && window.AssetNet && AssetNet.loadImage)
+      ? AssetNet.loadImage(tinyCands, { hedgeMs: 800, timeoutMs: 5000 })
+      : Promise.resolve(null);
+    let firstTimer = 0, failSafe = 0;
+    if (tinyCands) {
+      // 给已经缓存的高清原图 240ms 优先窗口；否则立即亮出小图，高清随后无缝替换
+      firstTimer = setTimeout(() => {
+        if (applied || token !== frameToken) return;
+        tinyP.then(t => { if (!applied && token === frameToken && t) reveal(t); });
+      }, 240);
+      failSafe = setTimeout(() => {
+        if (applied || token !== frameToken) return;
+        if (window.AssetNet && AssetNet.loadImage) AssetNet.loadImage(tinyCands, { hedgeMs: 500, timeoutMs: 4000 }).then(t => {
+          if (!applied && token === frameToken) reveal(t || null);
+        });
+      }, 2600);
+    } else {
+      failSafe = setTimeout(() => { if (!applied && token === frameToken) reveal(null); }, 2600);
+    }
+    fullP.then(fullImg => {
+      if (token !== frameToken) return;
+      if (fullImg) {
+        if (!applied) { clearTimeout(firstTimer); clearTimeout(failSafe); reveal(fullImg); }
+        else upgradeToFull(fullImg);
+      } else if (!applied) {
+        tinyP.then(t => {
+          if (!applied && token === frameToken) { clearTimeout(firstTimer); clearTimeout(failSafe); reveal(t || null); }
+        });
+      }
+    });
   }
   function stepFrame(d) {
     if (!frameOpen() || !photos.length) return;
@@ -784,6 +847,7 @@
     }
     const url = photos[i];
     if (!url) return false;
+    warmFramePhoto(url);   // 流星飞行的 420ms 里同时预热高清原图，开框更快、更清晰
     if (Engine.flareOrb) Engine.flareOrb(i);
     const src = Engine.getOrbScreen ? Engine.getOrbScreen(i) : null;
     toast(label + ' · 取出一颗回忆');
@@ -853,7 +917,7 @@
   }
 
   function bindPanel() {
-    const apply = () => { updateMeta(); Engine.applySettings(settings); saveSettings(); };
+    const apply = () => { Engine.applySettings(settings); saveSettings(); };
     const bindSlider = (id, key, label, fmt) => {
       const el = $(id);
       el.addEventListener('input', () => {
@@ -888,13 +952,12 @@
     $('#btnReset').addEventListener('click', () => {
       settings = Object.assign({}, DEFAULTS);
       try { localStorage.removeItem(SETTINGS_KEY); } catch (e) {}
-      syncControls(); updateMeta();
+      syncControls();
       toast('已恢复默认光效');
     });
   }
 
   function bindUI() {
-    $('#btnAdd').addEventListener('click', () => $('#fileInput').click());
     $('#fileInput').addEventListener('change', async e => {
       const picked = Array.from(e.target.files || []);
       // 选完立刻清空 input：存档写入需要时间，期间再次选择同一张照片也能正常触发 change
@@ -917,7 +980,7 @@
         else if (frameOpen()) closeFrame();
       }
       settings.orbs = Math.min(photos.length, MAX_ORBS);
-      renderThumbs(); updateMeta();
+      renderPhotoList();
       await Engine.setPhotos(photos);
       Engine.applySettings(settings);
       syncControls(); saveSettings();
@@ -928,7 +991,7 @@
         customPhotoIdByUrl.set(u, id);
       });
       // 存档写入完成后重绘一次列表，让每行的 ✕ 移除按钮绑定到正确的存档 id
-      if (ids.length) renderThumbs();
+      if (ids.length) renderPhotoList();
       const kept = ids.length === files.length;
       // 写入存档期间用户把刚加入的某张照片又删掉了：删除提示优先，不要被“已放入 N 张”覆盖
       if (!urls.some(u => removedPhotoUrls.has(u))) {
@@ -1100,13 +1163,13 @@
       const initing = p >= 88;
       const label = initing ? '手势引擎初始化中…' : (p > 1 ? '手势模型预热中 ' + p + '%…' : '手势模型预热中…');
       return label +
-        '<br><span style="' + CAM_SUB + '">' + (initing ? '下载完成 · 马上就好 · 点击也能开启' : '后台加载 · 点击也能立即开启 · 首次约 18 MB') + '</span>' + camBarHTML(initing ? 96 : p);
+        '<br><span style="' + CAM_SUB + '">' + (initing ? '下载完成 · 马上就好 · 点击也能开启' : '后台加载 · 自动缓存 · 首次约 8 MB') + '</span>' + camBarHTML(initing ? 96 : p);
     }
     if (ms === 'ready') {
       return '手势模型已就绪 · 点击开启<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">点击即用 · 无需等待模型加载</span>';
     }
     if (ms === 'error') {
-      return '点击开启摄像头<br><span style="' + CAM_SUB + '">后台预热未完成 · 点击开启时自动重试</span>';
+      return '点击开启摄像头<br><span style="' + CAM_SUB + '">后台预热未完成 · 正在自动重试，也可直接点击开启</span>';
     }
     return '点击开启摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.8px">手势操控 · 仅本机处理</span>';
   }
@@ -1116,7 +1179,7 @@
     const p = hs ? Math.max(0, Math.min(100, Math.round(hs.modelProgress || 0))) : 0;
     if (ms === 'ready') return '正在启动手势…<br><span style="' + CAM_SUB + '">手势模型已就绪，正在准备识别</span>' + camBarHTML(100);
     const initing = p >= 88;
-    return '正在加载手势模型…<br><span style="' + CAM_SUB + '">' + (initing ? '正在初始化手势引擎 · 马上就好' : (p > 1 ? '已完成 ' + p + '% · ' : '') + '首次约 18 MB，加载完成后即可识别手势') + '</span>' + camBarHTML(initing ? 96 : p);
+    return '正在加载手势模型…<br><span style="' + CAM_SUB + '">' + (initing ? '正在初始化手势引擎 · 马上就好' : (p > 1 ? '已完成 ' + p + '% · ' : '') + '首次约 8 MB · 多线路加载 · 自动缓存') + '</span>' + camBarHTML(initing ? 96 : p);
   }
 
   function handCallbacks() {
@@ -1156,7 +1219,7 @@
             notfound: '没有检测到摄像头<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">连接摄像头后点击这里重试<br>没有摄像头也可以用鼠标拖拽 / 点击画面</span>',
             busy: '摄像头被其他程序占用了<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">关闭微信视频 / 会议 / 相机等程序<br>再点这里重试</span>',
             constraint: '摄像头不支持的参数<br><span style="font-size:8.5px;opacity:.55;letter-spacing:.6px">点右上角「设置」→ 设备与性能<br>换一个摄像头再试</span>',
-            model: '手势模型加载失败<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">请检查网络后点击这里重试<br>首次加载约 18 MB，建议连接 Wi-Fi</span>',
+            model: '手势模型加载失败<br><span style="font-size:8.5px;opacity:.62;letter-spacing:.6px;line-height:1.7">已自动尝试多条线路 · 请检查网络后点击这里重试<br>首次下载约 8 MB，成功后自动缓存、下次秒开</span>',
             unknown: '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>'
           }[code] || '摄像头未开启 · 点击重试<br><span style="font-size:8.5px;opacity:.55;letter-spacing:1px">也可用鼠标拖拽 / 点击画面</span>';
           off.style.display = 'flex';
@@ -1376,16 +1439,42 @@
         else if (HandTracker.preload) HandTracker.preload();   // 兼容可能短暂混用的旧缓存脚本
       } catch (e) {}
     };
-    let preloadStarted = false;
-    const preloadHandModel = () => {
-      if (preloadStarted) return;
+    let preloadStarted = false, preloadRetryTimer = 0, preloadRetryCount = 0;
+    const scheduleModelRetry = () => {
+      if (preloadDebugSkip() || preloadRetryTimer) return;
+      const delays = [1500, 4000, 8000, 14000];
+      if (preloadRetryCount >= delays.length) return;
+      const wait = delays[preloadRetryCount++];
+      preloadRetryTimer = setTimeout(() => {
+        preloadRetryTimer = 0;
+        if (!window.HandTracker || HandTracker.modelReady) return;
+        if (HandTracker.active || HandTracker.starting) return;
+        if (document.hidden) { preloadRetryCount = Math.max(0, preloadRetryCount - 1); scheduleModelRetry(); return; }
+        preloadHandModel(true);
+      }, wait);
+    };
+    const preloadHandModel = (force) => {
+      if (preloadStarted && !force) return;
       preloadStarted = true;
       if (preloadDebugSkip() || !window.HandTracker || !HandTracker.preload) return;
-      try { HandTracker.preload(); } catch (e) {}
+      try {
+        const p = HandTracker.preload();
+        // 后台预热失败不静默放弃：自动换线路重试几次（切换网络 / 刚上线也会触发），用户点摄像头时同样会用新的 ?retry 再试
+        if (p && p.then) p.then(ok => {
+          if (!ok && !(HandTracker.active || HandTracker.starting)) scheduleModelRetry();
+        }, () => { scheduleModelRetry(); });
+      } catch (e) { scheduleModelRetry(); }
     };
+    window.addEventListener('online', () => {
+      if (!preloadStarted) return;
+      preloadRetryCount = 0;
+      if (preloadRetryTimer) { clearTimeout(preloadRetryTimer); preloadRetryTimer = 0; }
+      if (window.HandTracker && !HandTracker.modelReady && !HandTracker.active && !HandTracker.starting) preloadHandModel(true);
+    });
     const afterIntroOpening = () => {
       prefetchHandModel();
       preloadHandModel();
+      startFrameWarmQueue();
       maybeAutoStartHands();
     };
     const revealFallback = () => {
@@ -1450,10 +1539,9 @@
       syncControls();
       bindPanel();
       bindUI();
-      updateMeta();
 
       await Engine.setPhotos(photos);
-      renderThumbs();
+      renderPhotoList();
 
       HandTracker.init($('#cam'), $('#camOverlay'), handCallbacks());
 

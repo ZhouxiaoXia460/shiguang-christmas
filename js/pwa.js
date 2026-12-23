@@ -217,7 +217,11 @@
           if (r && r.name) urls.push(r.name);
         });
       }
-      var clean = urls.filter(function (u) { return /^https?:/i.test(u); });
+      // 手势模型 / wasm 体积大（约 17MB），由 hands.js 下载完成后写入独立的 CacheStorage，
+      // 这里不再让 SW 重复抓一遍抢带宽；其余 CSS / JS / 字体 / 缩略图 / 原图正常缓存
+      var clean = urls.filter(function (u) {
+        return /^https?:/i.test(u) && !/\/libs\/(?:hand_landmarker\.task|wasm\/[^/]+\.wasm)(?:\?|$)/i.test(u);
+      });
       var worker = reg && (reg.active || navigator.serviceWorker.controller);
       if (worker) worker.postMessage({ type: 'CACHE_URLS', urls: clean });
     } catch (e) {}
@@ -249,9 +253,9 @@
         window.addEventListener('pageshow', function (e) { if (e.persisted) checkUpdate(); });
         setInterval(checkUpdate, 10 * 60 * 1000);
         if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        // SW 激活后分多次上报页面实际加载到的资源：初始资源 → 开场字体 → 渐进加载的照片 → 手势模型
+        // SW 激活后错峰上报页面实际加载到的资源：先让首屏照片 / 手势模型完成，再慢慢把其余静态资源写入缓存
         navigator.serviceWorker.ready.then(function (readyReg) {
-          [600, 2500, 5200, 9000, 15000, 24000, 38000].forEach(function (ms) {
+          [8000, 15000, 24000, 38000].forEach(function (ms) {
             setTimeout(function () { cacheLoadedResources(readyReg); }, ms);
           });
         }).catch(function () {});

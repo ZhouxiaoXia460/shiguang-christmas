@@ -21,18 +21,6 @@
 .do-sub{margin-top:11px; font-size:14px; letter-spacing:1.5px; color:rgba(247,236,212,.75)}
 .do-hint{margin-top:20px; font-size:11px; letter-spacing:2px; color:rgba(233,200,132,.6)}
 
-/* 缩略图 “+” 圆点（与 .thumb 同规格） */
-.thumb-add{
-  width:32px; height:32px; border-radius:50%; padding:0;
-  border:1px dashed rgba(233,200,132,.55);
-  background:rgba(233,200,132,.05);
-  color:var(--gold); cursor:pointer; transition:.2s;
-  display:flex; align-items:center; justify-content:center;
-  box-shadow:0 0 0 3px rgba(0,0,0,.35);
-}
-.thumb-add span{font-size:16px; line-height:1; transform:translateY(-1px)}
-.thumb-add:hover{border-color:rgba(233,200,132,.95); background:rgba(233,200,132,.14); transform:scale(1.06)}
-
 /* 右下角悬浮入口：圆形 “+”，悬停 / 聚焦时在上方浮出“放入照片”提示（不遮挡摄像头窗口） */
 #photoFab{
   position:fixed; right:14px; bottom:10px; z-index:55;
