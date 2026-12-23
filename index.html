@@ -34,7 +34,7 @@
     var baseEl = document.getElementById('assetBase');
     var localBase = new URL('./', location.href).href;
     // 固定提交（每次部署更新）：GitHub Pages 访问时自动生效；?netcdn=1 可在本地预览时调试 CDN / 镜像链路
-    var PIN = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@c9c41cd8f7253a494c7ff18a33ca1db07431c319/';
+    var PIN = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/shiguang-christmas@95c9a0289de1b73bf934b5b864fcec4600a61b3e/';
     var isGH = /(^|\.)github\.io$/i.test(location.hostname);
     var forceCDN = /[?&]netcdn=1/.test(location.search);
     if (isGH && baseEl) baseEl.href = PIN;
